@@ -6,6 +6,8 @@
 #include "system_ctx_model.h"
 #include "blank_pane_click.h"
 #include "default_file_manager.h"
+#include "dialog_auto_apply.h"
+#include "../dialog_bridge/registration.h"
 #include "shell_integration_registry.h"
 #include "../index/index_client.h"
 #include "../index/index_config.h"
@@ -1139,6 +1141,52 @@ void SettingsController::IntegrationAction(int index) {
     integration_save_failed_ = !p.Save();
     if (ui_.integration_changed) ui_.integration_changed();
     Apply(SettingsEffect::None);
+}
+
+void SettingsController::DialogAutoAction(int index) {
+    if (!prefs_) return;
+    if (index == 0) prefs_->dialog_takeover = !prefs_->dialog_takeover;
+    else if (index == 2) prefs_->dialog_takeover = false;
+    dialog_auto_error_.clear();
+    std::wstring error;
+    if (!ApplyDialogTakeover(prefs_->dialog_takeover, error) && !error.empty())
+        dialog_auto_error_ = error;
+    if (!prefs_->Save() && prefs_->dialog_takeover && dialog_auto_error_.empty())
+        dialog_auto_error_ = l10n::Pick(L"设置没能保存。", L"The setting could not be saved.");
+    Apply(SettingsEffect::None);
+}
+
+int SettingsController::DialogAutoState() const noexcept {
+    if (!prefs_) return 0;
+    const auto state = dialog_auto::Inspect();
+    if (!dialog_auto_error_.empty() || state.status == dialog_auto::Status::Conflict) return 3;
+    if (prefs_->dialog_takeover)
+        return state.status == dialog_auto::Status::Enabled ? 1 : 2;
+    return state.status == dialog_auto::Status::Disabled ? 0 : 2;
+}
+
+std::wstring SettingsController::DialogAutoSummary() const {
+    if (!dialog_auto_error_.empty()) return dialog_auto_error_;
+    switch (dialog_auto::Inspect().status) {
+        case dialog_auto::Status::Conflict:
+            return l10n::Pick(L"另一个程序已经接管了打开对话框，鹿铃没有改动它。",
+                              L"Another product already owns the open dialog; Luling left it alone.");
+        case dialog_auto::Status::MissingDll:
+            return l10n::Pick(L"接管组件缺失，请重新安装鹿铃。",
+                              L"The takeover component is missing; reinstall Luling.");
+        case dialog_auto::Status::PathMismatch:
+            return l10n::Pick(L"接管指向了另一个版本，可以重新应用。",
+                              L"The takeover points at another build; apply it again.");
+        default: return {};
+    }
+}
+
+bool SettingsController::DialogAutoCanRetry() const noexcept {
+    return prefs_ && (prefs_->dialog_takeover || !dialog_auto_error_.empty());
+}
+
+bool SettingsController::DialogAutoCanRestore() const noexcept {
+    return prefs_ && dialog_auto::Inspect().status != dialog_auto::Status::Disabled;
 }
 
 void SettingsController::ToggleUi(int index) {

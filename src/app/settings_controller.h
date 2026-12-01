@@ -287,6 +287,12 @@ public:
     std::wstring IntegrationSummary() const;
     bool IntegrationCanRestore() const noexcept;
     bool IntegrationCanRetry() const noexcept { return !integration_error_.empty() || integration_save_failed_; }
+    // 0 toggles, 1 applies the saved value again, 2 restores the native dialog.
+    void DialogAutoAction(int index);
+    int DialogAutoState() const noexcept;
+    std::wstring DialogAutoSummary() const;
+    bool DialogAutoCanRetry() const noexcept;
+    bool DialogAutoCanRestore() const noexcept;
     void BeginGlobalSearchHotkeyCapture() noexcept { global_search_capturing_ = true; }
     void CancelGlobalSearchHotkeyCapture() noexcept { global_search_capturing_ = false; }
     bool CaptureGlobalSearchHotkey(uint32_t key, uint32_t modifiers);
@@ -361,6 +367,7 @@ private:
     std::wstring error_;
     std::wstring integration_error_;
     bool integration_save_failed_ = false;
+    std::wstring dialog_auto_error_;
     bool service_installed_ = false;
     AppPrefs* prefs_ = nullptr;
     ContextMenuPrefs* context_ = nullptr;

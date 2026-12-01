@@ -50,6 +50,10 @@
 #include "details_meta.h"
 #include "context_menu_prefs.h"
 #include "app_prefs.h"
+#include "picker_host_mode.h"
+#include "picker_client_mode.h"
+#include "dialog_auto_mode.h"
+#include "dialog_auto_apply.h"
 #include "startup_launch.h"
 #include "entry_sort.h"
 #include "drop_staging.h"
@@ -801,6 +805,12 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             }
         }
         s->appPrefs.Load();
+        {
+            // Keep the per-user CLSID registration in step with the saved
+            // choice; succeeds silently when it already matches.
+            std::wstring dialog_auto_error;
+            app::ApplyDialogTakeover(s->appPrefs.dialog_takeover, dialog_auto_error);
+        }
         s->schedule.persist = !s->shot.active && !s->menushot && !s->isolatedTest;
         s->schedule.Load();
         // Must be in effect before any restored tab's first snapshot lands:
@@ -3205,6 +3215,11 @@ bool SkipSingletonFromArgv() {
     for (int i = 1; i < __argc; ++i) {
         if (wcscmp(__wargv[i], L"--selftest") == 0 ||
             wcscmp(__wargv[i], L"--picker-live") == 0 ||
+            wcscmp(__wargv[i], L"--picker-host") == 0 ||
+            wcscmp(__wargv[i], L"--picker-remote-test") == 0 ||
+            wcscmp(__wargv[i], L"--dialog-auto-enable") == 0 ||
+            wcscmp(__wargv[i], L"--dialog-auto-disable") == 0 ||
+            wcscmp(__wargv[i], L"--dialog-auto-status") == 0 ||
             wcscmp(__wargv[i], L"--material-selftest") == 0 ||
             wcscmp(__wargv[i], L"--seed-shell-verbs") == 0 ||
             wcscmp(__wargv[i], L"--shot") == 0 ||
@@ -3261,6 +3276,25 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int nCmdShow) {
         if (wcscmp(__wargv[i], L"--picker-live") == 0) {
             l10n::Initialize(hInstance, L"system");
             const int rc = RunPickerLive(i + 1);
+            OleUninitialize();
+            return rc;
+        }
+        if (wcscmp(__wargv[i], L"--picker-host") == 0) {
+            l10n::Initialize(hInstance, L"system");
+            const int rc = app::RunPickerHostMode(__argc - i - 1, __wargv + i + 1);
+            OleUninitialize();
+            return rc;
+        }
+        if (wcscmp(__wargv[i], L"--picker-remote-test") == 0) {
+            l10n::Initialize(hInstance, L"system");
+            const int rc = app::RunPickerRemoteTest(__argc - i - 1, __wargv + i + 1);
+            OleUninitialize();
+            return rc;
+        }
+        if (wcscmp(__wargv[i], L"--dialog-auto-enable") == 0 ||
+            wcscmp(__wargv[i], L"--dialog-auto-disable") == 0 ||
+            wcscmp(__wargv[i], L"--dialog-auto-status") == 0) {
+            const int rc = app::RunDialogAutoCommand(__argc - i, __wargv + i);
             OleUninitialize();
             return rc;
         }

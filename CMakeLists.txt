@@ -366,6 +366,35 @@ target_link_libraries(luling_file_picker_model_test PRIVATE shell32 ole32 uuid l
 # The loader enumerates with the main window's fs::EnumerateDirectory.
 target_link_libraries(luling_file_picker_model_test PRIVATE luling_fs_watch)
 
+# Picker wire protocol: header, golden bytes, truncation and semantic checks.
+add_executable(luling_picker_protocol_test
+    src/bench/picker_protocol_test.cpp
+    src/ipc/picker_protocol.cpp)
+# Picker request -> in-app picker spec mapping.
+add_executable(luling_picker_bridge_test
+    src/bench/picker_bridge_model_test.cpp
+    src/app/picker_bridge_model.cpp
+    src/ipc/picker_protocol.cpp)
+# Loads the takeover DLL directly and checks its native fallback.
+add_executable(luling_dialog_auto_probe src/bench/dialog_auto_probe_main.cpp)
+target_link_libraries(luling_dialog_auto_probe PRIVATE ole32 shell32)
+# Activates CLSID_FileOpenDialog through normal COM for a live takeover check.
+add_executable(luling_dialog_auto_live src/bench/dialog_auto_live_main.cpp)
+target_link_libraries(luling_dialog_auto_live PRIVATE ole32 shell32)
+
+# In-process COM takeover of CLSID_FileOpenDialog. Loaded by other
+# applications, so it must stay a separate DLL with its own versioned path.
+add_library(luling_dialog_auto SHARED
+    src/dialog_bridge/auto_server.cpp
+    src/dialog_bridge/dialog_proxy.cpp
+    src/dialog_bridge/registration.cpp
+    src/ipc/picker_protocol.cpp
+    src/ipc/picker_transport.cpp
+    src/ipc/picker_client.cpp
+    src/dialog_bridge/luling_dialog_auto.def)
+set_target_properties(luling_dialog_auto PROPERTIES OUTPUT_NAME LulingDialogAuto64 PREFIX "")
+target_link_libraries(luling_dialog_auto PRIVATE ole32 oleaut32 shlwapi shell32 bcrypt advapi32)
+
 add_executable(luling_dialogs_test
     src/bench/dialogs_test.cpp
     src/bench/localization_test.rc
@@ -467,6 +496,7 @@ endif()
 list(APPEND LULING_APP_SOURCES src/index/network_agent_client.cpp)
 if(LULING_APP_SOURCES)
     add_executable(luling WIN32 ${LULING_APP_SOURCES})
+    target_sources(luling PRIVATE src/dialog_bridge/registration.cpp)
     if(LULING_WITH_SELFTEST)
         target_compile_definitions(luling PRIVATE LULING_WITH_SELFTEST=1)
         target_sources(luling PRIVATE src/bench/startup_rollback_test.cpp)

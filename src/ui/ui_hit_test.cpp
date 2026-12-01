@@ -647,6 +647,15 @@ HitTestResult MainRenderer::HitTest(const WindowViewModel& vm, const D2D1_RECT_F
                 if(vm.settings_integration_can_restore && ContainsPt(lay.integration_restore,x,y)) {
                     r.region=HitTestResult::SettingsIntegration;r.index=6;return r;
                 }
+                if(ContainsPt(lay.dialog_auto_row,x,y)) {
+                    r.region=HitTestResult::SettingsDialogAuto;r.index=0;return r;
+                }
+                if(vm.settings_dialog_auto_can_retry && ContainsPt(lay.dialog_auto_retry,x,y)) {
+                    r.region=HitTestResult::SettingsDialogAuto;r.index=1;return r;
+                }
+                if(vm.settings_dialog_auto_can_restore && ContainsPt(lay.dialog_auto_restore,x,y)) {
+                    r.region=HitTestResult::SettingsDialogAuto;r.index=2;return r;
+                }
                 for (int i = 0; i < 2; ++i) {
                     if (ContainsPt(lay.startup_row[i], x, y)) {
                         r.region = HitTestResult::SettingsToggle;

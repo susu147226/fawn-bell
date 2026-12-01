@@ -1100,6 +1100,58 @@ void MainRenderer::DrawSettingsPages(const WindowViewModel& vm, const D2D1_RECT_
         divider(lay.shell_tags_row);
         toggle(lay.shell_tags_row, I::SettingsShellTags, I::SettingsShellTagsDesc, L"\xE8EC",
                vm.settings_shell_tags, 21);
+
+        section_title(2, l10n::Pick(L"文件对话框", L"File dialogs"));
+        draw_card(lay.dialog_auto_card);
+        {
+            const auto r = lay.dialog_auto_row;
+            fluent::ControlState state{};
+            state.checked = vm.settings_dialog_auto_enabled;
+            state.hovered = IsHovered(vm, H::SettingsDialogAuto, 0);
+            if (state.hovered) hover_fill(r);
+            label(r, l10n::Get(I::DialogAutoMaster), L"", L"\xE8B7", lay.dialog_auto_text_right);
+            painter_.DrawWrappedCaption(
+                l10n::Get(I::DialogAutoMasterDesc),
+                D2D1::Point2F(r.left + 54 * scale_, r.top + 35 * scale_),
+                (std::max)(40 * scale_, lay.dialog_auto_text_right - r.left - 54 * scale_),
+                theme.text_secondary);
+            const auto badge = MakeDialogAutoBadge(vm);
+            fluent::BadgeSpec pill{};
+            pill.bounds = lay.dialog_auto_badge;
+            pill.text = badge.text;
+            pill.kind = badge.kind;
+            painter_.DrawBadge(pill);
+            painter_.DrawSwitch(D2D1::RectF(r.right - 60 * scale_, r.top + 16 * scale_,
+                                            r.right - 16 * scale_, r.top + 48 * scale_), L"", state);
+            if (lay.dialog_auto_bar.bottom <= lay.dialog_auto_bar.top) divider(r);
+        }
+        if (lay.dialog_auto_bar.bottom > lay.dialog_auto_bar.top) {
+            const bool failed = vm.settings_dialog_auto_state == 3;
+            fluent::InfoBarSpec bar{};
+            bar.bounds = lay.dialog_auto_bar;
+            bar.title = l10n::Get(failed ? I::IntegrationFailTitle : I::IntegrationDriftTitle);
+            bar.message = vm.settings_dialog_auto_summary;
+            bar.kind = failed ? fluent::InfoBarKind::Error : fluent::InfoBarKind::Warning;
+            bar.show_close = false;
+            painter_.DrawInfoBar(bar);
+            if (lay.dialog_auto_retry.bottom > lay.dialog_auto_retry.top)
+                button(lay.dialog_auto_retry, l10n::Get(I::IntegrationRetry),
+                       H::SettingsDialogAuto, 1, true);
+            if (lay.dialog_auto_restore.bottom > lay.dialog_auto_restore.top)
+                button(lay.dialog_auto_restore, l10n::Get(I::IntegrationRestore),
+                       H::SettingsDialogAuto, 2);
+        }
+        if (lay.dialog_auto_hint.bottom > lay.dialog_auto_hint.top) {
+            const auto r = lay.dialog_auto_hint;
+            divider(D2D1::RectF(r.left, r.top - 1, r.right, r.top - 1));
+            DrawIconText(r.left + 54 * scale_, r.top + 5 * scale_, 16 * scale_, 16 * scale_,
+                         L"\xE946", L"", theme.text_secondary, 0.8f);
+            painter_.DrawWrappedCaption(
+                l10n::Get(I::DialogAutoHint),
+                D2D1::Point2F(r.left + 78 * scale_, r.top + 4 * scale_),
+                (std::max)(40 * scale_, r.right - 16 * scale_ - r.left - 78 * scale_),
+                theme.text_secondary);
+        }
         text(l10n::Get(I::SettingsImmediate), lay.footer, true);
         return;
     }

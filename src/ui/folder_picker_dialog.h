@@ -45,6 +45,12 @@ struct FolderPickerSpec {
     bool thumbnail_badges = true;
     uint32_t details_columns = 0;         // 0: the renderer's default columns
     std::vector<PickerPlace> places;      // extra quick-access rows, shown first
+    // A remote caller's window: used only to pick the monitor, DPI and the
+    // centre point. Never enabled, disabled or activated.
+    HWND placement_owner = nullptr;
+    // False for a picker host serving another process: the caller owns
+    // modality, so this window must not touch any owner's enabled state.
+    bool own_owner = true;
 };
 
 struct FilePickerResult {

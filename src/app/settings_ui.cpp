@@ -156,6 +156,7 @@ bool HandleSettingsControl(AppState& s,const H& hit) {
         s.settings.SetScroll(s.settings.scroll(),maximum);break;
     }
     case H::SettingsIntegration: s.settings.IntegrationAction(hit.index);break;
+    case H::SettingsDialogAuto: s.settings.DialogAutoAction(hit.index);break;
     case H::SettingsPreviewStore: ui::OpenPreviewCodecStore(s.hwnd,hit.index);break;
     case H::SettingsSysCtx: SysCtxAction(s,hit.index);break;
     case H::SettingsPackAction: {

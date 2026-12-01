@@ -9,7 +9,14 @@ Pulse v1.0.53
   项目地址：https://github.com/jimmgreen/pulse
   许可：Apache License 2.0（全文见本目录 LICENSE）
 
+Pulse v1.0.62（部分模块）
+  项目地址：https://github.com/jimmgreen/pulse
+  许可：Apache License 2.0（全文见本目录 LICENSE）
+
 本仓库以 Pulse v1.0.53 的已发布工作树为基线导入，此后由鹿铃项目继续开发。
+文件对话框接管相关模块（src/ipc/picker_*、src/app/picker_host_mode.*、
+src/app/picker_bridge_model.*）移植自 Pulse v1.0.62，并做了命名空间、管道前缀、
+协议标识与能力裁剪。
 
 ## 二、修改声明
 
@@ -20,6 +27,8 @@ Pulse v1.0.53
 - 三语界面文案中的产品名改为「鹿铃」/「鹿鈴」/「Luling」，机器标识（如 LulingIndex、
   Luling.Index.exe、C:\ProgramData\Luling）保持 ASCII；
 - 默认更新清单地址与预览增强包下载地址改为本仓库的发布地址；
+- 文件对话框接管模块移植自 Pulse v1.0.62，命名空间、管道名、协议 magic 与产品标识
+  改为 Luling，并移除了本仓库不需要的 standby/warm 分支；
 - 版本库级别的重新初始化（上游提交历史未进入本仓库，见根目录 README 的说明）。
 
 第 4(b) 条要求的「修改标注」：本次重建对全树做过机械改名，逐文件加注会掩盖真实改动，

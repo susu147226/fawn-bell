@@ -173,6 +173,8 @@ std::wstring AppPrefs::ToJson() const {
     out += take_over_explorer_windows ? L"true" : L"false";
     out += L",\n  \"take_over_explorer_windows_set\":";
     out += take_over_explorer_windows_set ? L"true" : L"false";
+    out += L",\n  \"dialog_takeover\":";
+    out += dialog_takeover ? L"true" : L"false";
     out += L",\n  \"shell_tag_menu\":";
     out += shell_tag_menu ? L"true" : L"false";
     out += L",\n  \"verify_copies\":";
@@ -393,6 +395,7 @@ bool AppPrefs::FromJson(const std::wstring& json) {
     take_over_explorer_windows = luling::json::ExtractBool(json, L"take_over_explorer_windows", false);
     take_over_explorer_windows_set =
         luling::json::ExtractBool(json, L"take_over_explorer_windows_set", false);
+    dialog_takeover = luling::json::ExtractBool(json, L"dialog_takeover", false);
     integration_configured = json.find(L"\"integration_enabled\"") != std::wstring::npos;
     integration_enabled = luling::json::ExtractBool(json, L"integration_enabled", false);
     integration_folders = luling::json::ExtractBool(json, L"integration_folders", true);

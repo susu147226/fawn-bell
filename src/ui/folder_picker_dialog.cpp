@@ -225,7 +225,8 @@ class FolderPickerWindow {
 public:
     bool Show(HWND owner, const FolderPickerSpec& spec, bool dark, D2D1_COLOR_F accent,
               FilePickerResult& out) {
-        owner_ = owner;
+        owner_ = spec.own_owner ? owner : nullptr;
+        placement_ = spec.placement_owner ? spec.placement_owner : owner_;
         dark_ = dark;
         accent_ = accent;
         spec_ = spec;
@@ -276,7 +277,7 @@ public:
         std::wstring start = NormalizePickerInput(spec.initial_path);
         if (start.empty()) start = g_last_folder[mode_index_];
         if (start.empty()) start = fallback_;
-        scale_ = static_cast<float>(luling::compat::WindowDpi(owner ? owner : GetDesktopWindow()))
+        scale_ = static_cast<float>(luling::compat::WindowDpi(placement_ ? placement_ : GetDesktopWindow()))
                / 96.0f;
 
         WNDCLASSEXW wc{ sizeof(wc) };
@@ -295,7 +296,7 @@ public:
         if (!hwnd_) return false;
         // WM_CREATE read the DPI of the monitor the window landed on, which
         // can differ from the owner's guess above.
-        CenterOwnedWindow(hwnd_, owner_, static_cast<int>(kDefaultWidth * scale_),
+        CenterOwnedWindow(hwnd_, placement_, static_cast<int>(kDefaultWidth * scale_),
                           static_cast<int>(kDefaultHeight * scale_));
         loader_ = std::make_unique<PickerLoader>(hwnd_, kListingMessage, kValidationMessage);
         AddClipboardFormatListener(hwnd_);
@@ -2126,6 +2127,8 @@ private:
 
     HWND hwnd_ = nullptr;
     HWND owner_ = nullptr;
+    // Placement only: a remote caller's window, never touched.
+    HWND placement_ = nullptr;
     HWND path_edit_ = nullptr;
     HWND filename_edit_ = nullptr;
     HWND search_edit_ = nullptr;

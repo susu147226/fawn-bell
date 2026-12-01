@@ -1014,6 +1014,11 @@ struct WindowViewModel {
     std::wstring settings_integration_summary;
     bool settings_integration_can_retry = false;
     bool settings_integration_can_restore = false;
+    bool settings_dialog_auto_enabled = false;
+    int settings_dialog_auto_state = 0; // 0 off, 1 on, 2 partial, 3 failed
+    std::wstring settings_dialog_auto_summary;
+    bool settings_dialog_auto_can_retry = false;
+    bool settings_dialog_auto_can_restore = false;
     bool settings_shell_tags = false;
     int settings_blank_click_action = 0;   // app/blank_pane_click.h
     int settings_collision_policy = 0;     // 0 keep both, 1 replace
@@ -1266,6 +1271,7 @@ struct HitTestResult {
         SettingsAiAction,    // Settings > AI 助手: see kAiAction* in ui_settings_ai.cpp
         SettingsToggle,
         SettingsIntegration, // 0 master, 1 folders, 2 Win+E, 3 This PC, 4 experimental, 5 retry, 6 restore
+        SettingsDialogAuto,  // 0 master, 1 retry, 2 restore
         SettingsGlobalSearchHotkey,
         SettingsChangeDays,
         SettingsRestore,

@@ -798,6 +798,11 @@ void FillPaneSlots(AppState& s, ui::WindowViewModel& vm) {
             vm.settings_integration_can_retry = s.settings.IntegrationCanRetry() ||
                 vm.settings_integration_state == 2;
             vm.settings_integration_can_restore = s.settings.IntegrationCanRestore();
+            vm.settings_dialog_auto_enabled = s.appPrefs.dialog_takeover;
+            vm.settings_dialog_auto_state = s.settings.DialogAutoState();
+            vm.settings_dialog_auto_summary = s.settings.DialogAutoSummary();
+            vm.settings_dialog_auto_can_retry = s.settings.DialogAutoCanRetry();
+            vm.settings_dialog_auto_can_restore = s.settings.DialogAutoCanRestore();
             vm.settings_shell_tags = s.appPrefs.shell_tag_menu;
             vm.settings_blank_click_action = s.appPrefs.blank_click_action;
             vm.settings_collision_policy = s.appPrefs.collision_policy;
