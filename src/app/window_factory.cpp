@@ -6,6 +6,7 @@
 #include "app_runtime.h"
 #include "app_state.h"
 #include "single_instance_coordinator.h"
+#include "window_identity_ui.h"
 #include "window_placement.h"
 
 #include <algorithm>
@@ -113,6 +114,9 @@ HWND OpenLulingWindow(AppState& from, const WindowInit& init) {
         return nullptr;
     }
     ShowWindow(hwnd, maximize ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+    // From the second window on, every window's title bar shows its name and
+    // color, so the new window joins the numbering right away.
+    app::SyncWindowIdentities(*state);
     return hwnd;
 }
 

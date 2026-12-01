@@ -29,6 +29,8 @@
 #include "link_pill.h"
 #include "ui_view_morph.h"
 #include "group_wheel.h"
+#include "window_switcher_view.h"
+#include "window_overview_view.h"
 #include "../app/builtin_menu_items.h"
 #include "details_column_set.h"
 #include "../fs/fs_enum.h"
@@ -723,6 +725,11 @@ struct TabManageRow {
 
 struct WindowViewModel {
     std::wstring window_title;
+    // Multi-window identity: with two or more windows the title bar shows this
+    // window's color dot and name instead of the product name.
+    bool window_identity = false;
+    std::wstring window_identity_name;
+    uint32_t window_identity_rgb = 0;
     std::vector<TabView> tabs;
     std::vector<TabGroupView> tab_groups;
     int active_tab = 0;
@@ -1341,6 +1348,7 @@ struct HitTestResult {
         SettingsPackAction,    // Settings > 预览增强包: index = PackAction
         TabScroll,             // overflowing tab strip arrows: index -1 = left, 1 = right
         TreeChevron,           // inline file tree: index = source row of the folder
+        WindowIdentity,        // multi-window: the title bar's window dot and name
     } region = None;
     SidebarAddAction sidebar_action = SidebarAddAction::None;
     int index = -1;          // tab/row/sidebar item/tray batch/tray item.
@@ -1501,6 +1509,10 @@ public:
                              bool photo_first = true);
     // Drum "Group by" picker drawn over everything (app/group_wheel_ui.cpp).
     GroupWheel& GroupWheelPicker() { return group_wheel_; }
+    // Ctrl+` window switcher drawn over everything (app/window_switcher_ui.cpp).
+    WindowSwitcherView& WindowSwitcher() { return window_switcher_; }
+    // Ctrl+Shift+O window overview (app/window_overview_ui.cpp).
+    WindowOverviewView& WindowOverview() { return window_overview_; }
     float ToolbarGroupWidth(float w) const;
     std::wstring ToolbarGroupLabel() const;   // "Group: Date" text of the active chip
     float SearchBarMinWidth() const { return search_min_dip_; }
@@ -1508,6 +1520,14 @@ public:
     // Window-management button next to the sidebar toggle; empty when multi
     // windows are off or the title bar is too narrow.
     D2D1_RECT_F WindowManagerRect(float w) const;
+    // Multi-window identity: where the title bar puts the window's color dot
+    // and name. hit is empty when the identity is off or the bar is too narrow.
+    struct WindowIdentityGeometry {
+        D2D1_RECT_F hit{};
+        D2D1_POINT_2F dot{};
+        float dot_radius = 0.0f;
+    };
+    WindowIdentityGeometry WindowIdentityLayout(const WindowViewModel& vm, float w) const;
     float PaneHeaderHeight() const { return pane_header_height_; }
     float ColumnHeaderHeight() const { return column_header_height_; }
     float RowHeight() const { return row_height_; }
@@ -2140,6 +2160,8 @@ private:
     bool sidebar_peek_ = false;
     bool collapse_anim_ = false;
     GroupWheel group_wheel_;
+    WindowSwitcherView window_switcher_;
+    WindowOverviewView window_overview_;
     float collapse_value_ = 0.0f;  // 0 expanded .. 1 rail (frame-stable)
     float collapse_from_ = 0.0f;
     uint64_t collapse_start_ = 0;  // motion::NowMs()

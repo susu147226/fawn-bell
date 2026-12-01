@@ -4,6 +4,8 @@
 #include "app_commands.h"
 #include "window_registry.h"
 #include "window_factory.h"
+#include "window_identity_ui.h"
+#include "reopen_closed.h"
 #include "../fs/bitlocker_volume.h"
 #include "../fs/shell_namespace.h"
 #include "network_locations.h"
@@ -1829,6 +1831,7 @@ void NavigateTo(AppState& s, const std::wstring& path) {
     RememberPath(s, normalized);
     RecordRecentOpen(s, normalized, app::PlaceItemKind::Folder);
     s.timing.first_frame_recorded = false;
+    app::SyncTaskbarWindowTitle(s);
     InvalidateRect(s.hwnd, nullptr, FALSE);
 }
 
@@ -1840,6 +1843,7 @@ void FocusPane(AppState& s, app::Pane* p) {
     for (auto& pane : Panes(s)) pane->focused = (pane.get() == p);
     s.pane = p;
     RememberLayoutFocus(s);
+    app::SyncTaskbarWindowTitle(s);
     app::Tab* tab = p->ActiveTab();
     if (tab) {
         s.scrollTargetY = tab->scroll_y;
@@ -2559,6 +2563,7 @@ void CloseLayoutTab(AppState& s, size_t idx) {
         for (const auto& pane : s.window_tabs.items[idx]->panes)
             DropLiveNetworkSearch(s, pane->view.search_session_id);
     }
+    app::RememberClosingTabs(s, {idx});  // Ctrl+Shift+T brings it back
     s.window_tabs.CloseTab(idx);
     BindCurrentLayout(s);
     RevalidateVisibleFolders(s);
@@ -2580,6 +2585,7 @@ void SwitchTab(AppState& s, size_t idx) {
     s.window_tabs.SwitchTab(idx);
     BindCurrentLayout(s);
     RevalidateVisibleFolders(s);
+    app::SyncTaskbarWindowTitle(s);
     InvalidateRect(s.hwnd, nullptr, FALSE);
 }
 

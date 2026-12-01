@@ -55,6 +55,9 @@
 #include "update_checker.h"
 #include "update_installer.h"
 #include "session.h"
+#include "window_identity.h"
+#include "window_switcher.h"
+#include "window_overview.h"
 #include "duplicate_scan.h"
 #include "../index/index_client.h"
 #include "app_change_tracking.h"
@@ -204,6 +207,16 @@ struct AppState {
     app::WindowTabs window_tabs;
     app::Pane* pane = nullptr;          // focused leaf of the current layout tab
     app::Pane* targetPane = nullptr;    // Shift+D marked destination
+
+    // Multi-window: this window's name and color (window_identity.h). Shown
+    // only while two or more windows are open; persisted with the session.
+    app::WindowIdentity window_identity;
+    // The taskbar dot icon handed to the shell (window_identity_ui.cpp).
+    HICON identity_overlay = nullptr;
+    // Ctrl+` window switcher: the windows and the selected one while open.
+    app::WindowSwitcherState window_switcher;
+    // Ctrl+Shift+O window overview: its cards and drag state while open.
+    app::WindowOverviewState window_overview;
 
     fs::SnapshotStore& store = core.store;
     app::WorkerPool& worker = core.worker;
@@ -425,6 +438,10 @@ struct AppState {
     // Another window is being dragged over this tab strip: where its tabs
     // would land (-1: nowhere). Drawn as a bar where the tabs would go.
     int windowDropIndex = -1;
+    // A press on a split's pane header: a drag pulls that pane out (pane_detach.h).
+    bool paneDragPending = false;
+    int paneDragSlot = -1;
+    POINT paneDragStartPt{};
     struct TabTrack { float start = 0.0f; int durationMs = 150; std::chrono::steady_clock::time_point t0; };
     std::unordered_map<const app::LayoutTab*, TabTrack> tabTracks;
     std::unordered_map<const app::LayoutTab*, float> tabOffsets;

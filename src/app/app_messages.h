@@ -86,5 +86,8 @@ constexpr UINT WM_PLUGIN_COLUMNS_DONE = WM_APP + 95;
 // 插件侧栏面板取条目完毕 / 面板动作执行完毕.
 constexpr UINT WM_PLUGIN_PANEL_DONE = WM_APP + 96;
 constexpr UINT WM_PLUGIN_PANEL_ACTION_DONE = WM_APP + 97;
+// Ctrl+Shift+T: the toast was clicked, or the shortcut ran.
+constexpr UINT WM_REOPEN_CLOSED_TABS = WM_APP + 98;
+constexpr UINT WM_REOPEN_CLOSED_WINDOW = WM_APP + 99;
 
 } // namespace luling

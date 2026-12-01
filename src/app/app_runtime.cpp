@@ -38,6 +38,7 @@
 #include "dir_notify_queue.h"
 #include "text_diff.h"
 #include "session.h"
+#include "window_identity_ui.h"
 #include "context_menu.h"
 #include "batch_rename.h"
 #include "link_resolve.h"
@@ -2363,6 +2364,11 @@ ui::WindowViewModel BuildVm(AppState& s, bool probe_details) {
         vm.favorites_focus = std::clamp(s.favoritesFocus, 0,
             static_cast<int>(vm.favorites_bar_items.size()) - 1);
     app::FillWindowTabStrip(vm, s.window_tabs);
+    vm.window_identity = app::WindowIdentityShown(s) && app::ValidWindowColor(s.window_identity.color);
+    if (vm.window_identity) {
+        vm.window_identity_name = app::WindowDisplayName(s);
+        vm.window_identity_rgb = app::kWindowColors[s.window_identity.color];
+    }
     vm.show_pinned_tab_names = s.appPrefs.show_pinned_tab_names;
     vm.tab_gradient = s.appPrefs.tab_gradient;
     vm.has_tab_gradient_start =

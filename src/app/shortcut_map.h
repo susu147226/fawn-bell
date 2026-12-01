@@ -50,6 +50,7 @@ enum class ShortcutCommand : int {
     LayoutFour,
     CustomizeToolbar,
     FavoritesBar,
+    ReopenClosed,
     Count,
 };
 

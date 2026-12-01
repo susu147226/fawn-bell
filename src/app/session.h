@@ -1,6 +1,7 @@
 // session.h — Window/session snapshot save/load.
 #pragma once
 #include "app_model.h"
+#include "window_identity.h"
 #include <array>
 #include <functional>
 #include <string>
@@ -54,6 +55,8 @@ struct WindowLayoutSnapshot {
 struct WindowSessionSnapshot {
     RECT window_rect = {};  // rcNormalPosition: workspace coordinates
     bool maximized = false;
+    // Multi-window: its name and color, so it comes back the same.
+    WindowIdentity identity;
     WindowLayoutSnapshot layout;
     std::vector<LayoutTabSnapshot> layout_tabs;
     std::vector<GroupSessionSnapshot> tab_groups;
@@ -61,6 +64,14 @@ struct WindowSessionSnapshot {
     // This window's own undo stack; empty when nothing was done in it.
     std::wstring undo_json;
 };
+
+// A window closed by hand, kept so Ctrl+Shift+T survives a restart.
+struct ClosedWindowSessionSnapshot {
+    WindowSessionSnapshot window;
+    std::wstring name;  // its active tab's title, for the toast
+};
+// How many closed windows the session keeps (the newest).
+constexpr size_t kSessionClosedWindows = 5;
 
 struct SessionSnapshot {
     RECT window_rect = {};
@@ -88,6 +99,9 @@ struct SessionSnapshot {
     // one. ParseSessionJson turns a file without windows[] into windows[0].
     std::vector<WindowSessionSnapshot> windows;
     int focused_window = 0;
+    // Windows closed by hand (the newest few): Ctrl+Shift+T reopens them
+    // after a restart too.
+    std::vector<ClosedWindowSessionSnapshot> closed_windows;
 };
 
 std::wstring GetLulingDataDir();

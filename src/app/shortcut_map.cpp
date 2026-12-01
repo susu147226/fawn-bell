@@ -60,6 +60,7 @@ constexpr DefaultBinding kDefaults[] = {
     {ShortcutCommand::LayoutFour, {{L'4', kCtrl}, {}}, 1},
     {ShortcutCommand::CustomizeToolbar, {{VK_OEM_2, kCtrl}, {}}, 1},
     {ShortcutCommand::FavoritesBar, {{L'B', kCtrl | kShift}, {}}, 1},
+    {ShortcutCommand::ReopenClosed, {{L'T', kCtrl | kShift}, {}}, 1},
 };
 
 const DefaultBinding* FindDefault(ShortcutCommand command) {
@@ -235,6 +236,7 @@ std::wstring ShortcutCommandName(ShortcutCommand command) {
     case ShortcutCommand::LayoutFour: return l10n::Get(StringId::LayoutFour);
     case ShortcutCommand::CustomizeToolbar: return l10n::Pick(L"自定义工具栏", L"Customize toolbar");
     case ShortcutCommand::FavoritesBar: return l10n::Pick(L"收藏栏", L"Favorites bar");
+    case ShortcutCommand::ReopenClosed: return l10n::Get(StringId::ReopenClosed);
     default: return {};
     }
 }
@@ -289,6 +291,7 @@ std::vector<ui::ShortcutGroupView> ShortcutGroupsWithPrefs(
           StaticRow(StringId::SelectionHint, l10n::Get(StringId::SelectionKeys))}},
         {l10n::Get(StringId::HelpGroupTabs),
          {Row(ShortcutCommand::NewTab, overrides), Row(ShortcutCommand::CloseTab, overrides),
+          Row(ShortcutCommand::ReopenClosed, overrides),
           Row(ShortcutCommand::NewWindow, overrides), Row(ShortcutCommand::MergeWindows, overrides),
           Row(ShortcutCommand::Sidebar, overrides),
           Row(ShortcutCommand::LayoutSingle, overrides),

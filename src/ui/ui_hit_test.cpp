@@ -143,6 +143,11 @@ HitTestResult MainRenderer::HitTest(const WindowViewModel& vm, const D2D1_RECT_F
                 return r;
             }
         }
+        const WindowIdentityGeometry identity = WindowIdentityLayout(vm, rect.right);
+        if (identity.hit.right > identity.hit.left && ContainsPt(identity.hit, x, y)) {
+            r.region = HitTestResult::WindowIdentity;
+            return r;
+        }
         const TabStripMetrics strip = ComputeTabStrip(vm, rect.right);
         auto hitTab = [&](int i) -> bool {
             if (vm.tabs[static_cast<size_t>(i)].hidden) return false;

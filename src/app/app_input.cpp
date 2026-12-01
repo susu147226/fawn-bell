@@ -21,6 +21,8 @@
 #include "ai_settings_ui.h"
 #include "window_factory.h"
 #include "window_manager_ui.h"
+#include "window_identity_ui.h"
+#include "pane_detach.h"
 #include "window_merge.h"
 #include "window_move_merge.h"
 #include "app_hover_preview.h"
@@ -1259,6 +1261,20 @@ LRESULT HandleMouseMove(AppState* s, HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         if (!s) return DefWindowProcW(hwnd, msg, wParam, lParam);
         int mx = GET_X_LPARAM(lParam);
         int my = GET_Y_LPARAM(lParam);
+        if (s->paneDragPending) {
+            if (!(wParam & MK_LBUTTON)) {
+                s->paneDragPending = false;
+                s->paneDragSlot = -1;
+            } else if (std::abs(mx - s->paneDragStartPt.x) > GetSystemMetrics(SM_CXDRAG) / 2 ||
+                       std::abs(my - s->paneDragStartPt.y) > GetSystemMetrics(SM_CYDRAG) / 2) {
+                const int slot = s->paneDragSlot;
+                s->paneDragPending = false;
+                s->paneDragSlot = -1;
+                if (GetCapture() == hwnd) ReleaseCapture();
+                app::DetachPaneToWindow(*s, slot);
+                return 0;
+            }
+        }
         if (AiAssistantMouseMove(*s, mx, my)) return 0;
         if (SysCtxPreviewDragMove(*s, mx, my, wParam)) return 0;
         s->hoverPoint = POINT{ mx, my };
@@ -2501,6 +2517,11 @@ LRESULT HandleLButtonDown(AppState* s, HWND hwnd, UINT msg, WPARAM wParam, LPARA
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
+        if (hit.region == ui::HitTestResult::WindowIdentity) {
+            app::HandleWindowIdentityPress(*s, hit, POINT{mx, my});
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
         if (hit.region == ui::HitTestResult::SettingsTabGradient) {
             if (hit.index >= 0 && hit.index <= ui::kTabGradientCount) {
                 s->appPrefs.tab_gradient = hit.index;
@@ -2833,6 +2854,13 @@ LRESULT HandleLButtonDown(AppState* s, HWND hwnd, UINT msg, WPARAM wParam, LPARA
         }
         if (hit.pane_index >= 0) {
             if (app::Pane* p = PaneAtSlot(*s, hit.pane_index)) FocusPane(*s, p);
+            // A drag from a split's header pulls that pane out (pane_detach.h).
+            if (hit.region == ui::HitTestResult::PaneHeader && s->window_tabs.Active() &&
+                s->window_tabs.Active()->panes.size() >= 2) {
+                s->paneDragPending = true;
+                s->paneDragSlot = hit.pane_index;
+                s->paneDragStartPt = POINT{mx, my};
+            }
         }
         if (HandleChangeClick(*s, hit, POINT{mx, my})) {
             InvalidateRect(hwnd, nullptr, FALSE);
@@ -3821,6 +3849,10 @@ LRESULT HandleLButtonDblClk(AppState* s, HWND hwnd, UINT msg, WPARAM wParam, LPA
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
+        if (hit.region == ui::HitTestResult::WindowIdentity) {
+            app::HandleWindowIdentityDoubleClick(*s, hit, POINT{mx, my});
+            return 0;
+        }
         if (hit.region == ui::HitTestResult::ColumnDivider) {
             // Double-click a column divider: both neighbours return to their
             // content-fitted widths.
@@ -3901,6 +3933,10 @@ static bool DropTabOnWindow(AppState& s, int index, POINT screen) {
 }
 
 LRESULT HandleLButtonUp(AppState* s, HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (s && s->paneDragPending) {
+        s->paneDragPending = false;
+        s->paneDragSlot = -1;
+    }
     if (s && s->stickyParentPress) {
         s->stickyParentPress = false;
         GoUp(*s);
@@ -4495,6 +4531,10 @@ LRESULT HandleRButtonUp(AppState* s, HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         }
         POINT sp{ mx, my };
         ClientToScreen(hwnd, &sp);
+        if (hit.region == ui::HitTestResult::WindowIdentity) {
+            app::ShowWindowIdentityMenu(*s, sp);
+            return 0;
+        }
         // Toolbar selection chip: the same item menu as a right-clicked row.
         if (hit.region == ui::HitTestResult::ToolbarSelAction) {
             ShowItemContextMenu(*s, sp);
