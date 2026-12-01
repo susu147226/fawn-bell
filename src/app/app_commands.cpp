@@ -44,6 +44,7 @@
 #include "../ui/batch_rename_dialog.h"
 #include "../ui/advanced_search_dialog.h"
 #include "../ui/quick_preview_window.h"
+#include "../common/preview_extensions.h"
 #include "../ui/typography.h"
 #include "../ui/color_picker.h"
 #include "../common/localization.h"
@@ -2934,6 +2935,21 @@ bool QuickPreviewItemAt(AppState& s, const app::Tab& tab, int index, ui::QuickPr
     item.read_only = IsRecycleTab(&tab) || tab.net_readonly;
     item.position = index + 1;
     item.count = static_cast<int>(tab.EntryCount());
+    item.gallery.clear();
+    item.gallery_index = -1;
+    if (!entry.is_dir) {
+        const int total = static_cast<int>(tab.EntryCount());
+        for (int i = 0; i < total; ++i) {
+            const fs::DirEntry& candidate = tab.EntryAt(static_cast<size_t>(i));
+            if (candidate.is_dir) continue;
+            const size_t dot = candidate.name.rfind(L'.');
+            if (dot == std::wstring::npos) continue;
+            if (!preview::IsImageExtension(std::wstring_view(candidate.name).substr(dot)))
+                continue;
+            if (i == index) item.gallery_index = static_cast<int>(item.gallery.size());
+            item.gallery.push_back(EntryFullPath(tab, i));
+        }
+    }
     return true;
 }
 
@@ -3111,7 +3127,33 @@ void ApplyTreeStamps(AppState& s, UINT_PTR token) {
     });
 }
 
+// Immersive viewer filmstrip: jump to the n-th picture of the listing.
+void NavigateQuickPreviewToGallery(AppState& s, int gallery_index) {
+    app::Tab* tab = ActiveTab(s);
+    if (!tab || !tab->snapshot) return;
+    std::vector<int> pictures;
+    const int count = static_cast<int>(tab->EntryCount());
+    for (int i = 0; i < count; ++i) {
+        const fs::DirEntry& entry = tab->EntryAt(static_cast<size_t>(i));
+        if (entry.is_dir) continue;
+        const size_t dot = entry.name.rfind(L'.');
+        if (dot == std::wstring::npos) continue;
+        if (!preview::IsImageExtension(std::wstring_view(entry.name).substr(dot))) continue;
+        pictures.push_back(i);
+    }
+    if (gallery_index < 0 || gallery_index >= static_cast<int>(pictures.size())) return;
+    tab->MoveFocus(pictures[static_cast<size_t>(gallery_index)], false);
+    EnsureRowVisible(s, *tab, tab->selected_index);
+    ui::QuickPreviewItem item;
+    if (s.quickPreview.visible() && SelectedQuickPreviewItem(s, item)) s.quickPreview.Update(item);
+    InvalidateRect(s.hwnd, nullptr, FALSE);
+}
+
 void NavigateQuickPreview(AppState& s, int direction) {
+    if (direction >= 1000) {
+        NavigateQuickPreviewToGallery(s, direction - 1000);
+        return;
+    }
     app::Tab* tab = ActiveTab(s);
     if (!tab) return;
     ui::WindowViewModel vm = BuildVm(s);
