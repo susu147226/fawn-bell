@@ -140,6 +140,7 @@ BEGIN
     IDS_DIALOG_AUTO_MASTER "在開啟/儲存對話框裡使用 鹿鈴"
     IDS_DIALOG_AUTO_MASTER_DESC "其他程式開啟或儲存檔案時，彈出的是 鹿鈴 的選擇器。需要 LulingDialogAuto64.dll，關閉後立即恢復系統對話框。"
     IDS_DIALOG_AUTO_HINT "只對使用標準開啟/儲存對話框的程式生效；個別程式會繼續使用自己的介面。"
+    IDS_VIEW_WALL "照片牆"
     IDS_DROP_TAG "打標籤"
     IDS_DROP_OPEN "開啟 "
     IDS_DROP_STAGE "暫存到托盤"

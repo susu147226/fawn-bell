@@ -1148,6 +1148,7 @@ enum class StringId : UINT {
     DialogAutoMaster = IDS_DIALOG_AUTO_MASTER,
     DialogAutoMasterDesc = IDS_DIALOG_AUTO_MASTER_DESC,
     DialogAutoHint = IDS_DIALOG_AUTO_HINT,
+    ViewWall = IDS_VIEW_WALL,
     IntegrationExperimentalDesc = IDS_INTEGRATION_EXPERIMENTAL_DESC,
     IntegrationOff = IDS_INTEGRATION_OFF,
     IntegrationOn = IDS_INTEGRATION_ON,

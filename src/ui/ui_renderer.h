@@ -315,6 +315,8 @@ struct PaneViewModel {
     float scroll_y = 0.0f;
     float scroll_x = 0.0f;
     ViewMode view_mode = ViewMode::Details;
+    // Icon grids drawn as a photo wall: thumbnails fill the cell, no names.
+    bool wall = false;
     uint64_t view_generation = 1;
     SortColumn sort_column = SortColumn::Name;
     SortDirection sort_direction = SortDirection::Asc;
@@ -1972,6 +1974,14 @@ private:
     void DrawList(const PaneViewModel& vm, float x, float y, float w, float h, const Theme& theme,
                   int hover_region = 0, int hover_control_index = -1, bool pane_focused = true,
                   int pane_index = 0);
+    // Photo wall rows for this pane, cached by width and aspect version.
+    std::shared_ptr<const WallRows> WallRowsFor(const PaneViewModel& vm,
+                                                const D2D1_RECT_F& viewport, float scale);
+    struct WallLayoutCache {
+        std::wstring identity;
+        uint64_t version = 0;
+        std::shared_ptr<const WallRows> rows;
+    } wall_layout_cache_;
     // Placeholder rows with a soft shimmer for slow (network) folders.
     void DrawListSkeleton(const D2D1_RECT_F& viewport, const Theme& theme, int pane_index);
     void DrawScrollbar(const PaneViewModel& vm, float x, float y, float w, float h, const Theme& theme);

@@ -1170,6 +1170,9 @@ void StartLoadingPath(AppState& s, app::Tab& tab, const std::wstring& path, Path
             tab.view_mode = mode;
             ++tab.view_generation;
         }
+        tab.wall = s.appPrefs.folder_views.FindWall(normalized) &&
+            (mode == ui::ViewMode::ExtraLargeIcons || mode == ui::ViewMode::LargeIcons ||
+             mode == ui::ViewMode::MediumIcons);
         tab.scroll_x = 0.0f;
         // Sort order is remembered per folder (#26); sessions never stored it,
         // so there is nothing to migrate. Set before the load request below.

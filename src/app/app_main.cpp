@@ -1175,7 +1175,10 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         else if (open_default_location)
             startPath = app::DefaultLocation(s->appPrefs); // empty = This PC
         s->pane->NewTab(startPath);
-        if (s->shot.active) s->pane->ActiveTab()->view_mode = s->shot.view_mode;
+        if (s->shot.active) {
+            s->pane->ActiveTab()->view_mode = s->shot.view_mode;
+            if (s->shot.wall) s->pane->ActiveTab()->wall = true;
+        }
         StartLoadingPath(*s, *s->pane->ActiveTab(), startPath,
             !s->shot.active && !s->session_path.empty()
                 ? PathLoadReason::RestoreSession : PathLoadReason::Navigate);
@@ -3494,6 +3497,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int nCmdShow) {
             state.showFps = true;
         } else if (wcscmp(__wargv[i], L"--view") == 0 && i + 1 < __argc) {
             state.shot.view_mode = ui::ParseViewMode(__wargv[++i]);
+        } else if (wcscmp(__wargv[i], L"--wall") == 0) {
+            state.shot.wall = true;
         } else if (wcscmp(__wargv[i], L"--size") == 0 && i + 1 < __argc) {
             int requestedWidth = 0;
             int requestedHeight = 0;

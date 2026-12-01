@@ -101,6 +101,7 @@ struct ShotRequest {
     int width = 0;
     int height = 0;
     ui::ViewMode view_mode = ui::ViewMode::Details;
+    bool wall = false; // --shot: render the icon grid as a photo wall
     std::wstring language;
     bool update_available = false;
     std::wstring update_state;

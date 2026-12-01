@@ -1064,6 +1064,8 @@ void GroupSelectionIntoFolder(AppState& s);
 void DissolveSelectedFolders(AppState& s);
 void InsertSelectionVerbs(AppState& s, std::vector<ui::FluentMenuItem>& items);
 
+void ToggleWall(AppState& s);
+
 void DispatchMenuCommand(AppState& s, int cmd) {
     diagnostics::DebugLog("cmd", L"id=" + std::to_wstring(cmd));
     // TEMP tracing: log every menu command so a click that never arrives here is
@@ -1094,6 +1096,10 @@ void DispatchMenuCommand(AppState& s, int cmd) {
     if(needs_files && DeferContentSelection(s,[cmd](AppState& v){DispatchMenuCommand(v,cmd);})) return;
     if (cmd >= app::CmdViewBase && cmd < app::CmdViewBase + 8) {
         SetViewMode(s, ui::ViewModeFromIndex(cmd - app::CmdViewBase));
+        return;
+    }
+    if (cmd == app::CmdViewWall) {
+        ToggleWall(s);
         return;
     }
     switch (cmd) {
@@ -2038,6 +2044,7 @@ void ShowBackgroundContextMenu(AppState& s, POINT screen_pt) {
     app::ParseLulingPath(tab->current_path, &kind, nullptr);
     app::BackgroundViewOptions view_options;
     view_options.view_mode = tab->view_mode;
+    view_options.wall = tab->wall;
     view_options.sort_column = tab->sort_column;
     view_options.sort_direction = tab->sort_direction;
     view_options.folder_sort = s.appPrefs.folder_sort_mode;
@@ -2385,6 +2392,11 @@ void SetViewMode(AppState& s, ui::ViewMode mode) {
     if (!tab) return;
     if (s.appPrefs.folder_views.Set(tab->current_path, mode)) s.appPrefs.Save();
     if (tab->view_mode == mode) return;
+    // Leaving an icon grid also leaves its photo-wall state.
+    if (tab->wall) {
+        tab->wall = false;
+        if (s.appPrefs.folder_views.SetWall(tab->current_path, false)) s.appPrefs.Save();
+    }
     if (s.renameIndex >= 0) HideRenameOverlay(s, false);
     const int old_group = tab->EffectiveGroup();
     tab->view_mode = mode;
@@ -2401,8 +2413,21 @@ void SetViewMode(AppState& s, ui::ViewMode mode) {
     InvalidateRect(s.hwnd, nullptr, FALSE);
 }
 
-void ShowViewDropdown(AppState& s, int pane_index) {
-    if (!EnsureMenu(s)) return;
+// Photo wall: a per-folder state of the icon grid, not another view mode.
+void ToggleWall(AppState& s) {
+    app::Tab* tab = ActiveTab(s);
+    if (!tab) return;
+    const bool grid = tab->view_mode == ui::ViewMode::ExtraLargeIcons ||
+                      tab->view_mode == ui::ViewMode::LargeIcons ||
+                      tab->view_mode == ui::ViewMode::MediumIcons;
+    if (!grid) return;
+    tab->wall = !tab->wall;
+    if (s.appPrefs.folder_views.SetWall(tab->current_path, tab->wall)) s.appPrefs.Save();
+    ++tab->view_generation;
+    InvalidateRect(s.hwnd, nullptr, FALSE);
+}
+
+void ShowViewDropdown(AppState& s, int pane_index) {    if (!EnsureMenu(s)) return;
     app::Tab* tab = ActiveTab(s);
     if (!tab) return;
     const ui::WindowViewModel vm = BuildVm(s);
@@ -2417,7 +2442,7 @@ void ShowViewDropdown(AppState& s, int pane_index) {
     POINT anchor{ static_cast<LONG>(button.left), static_cast<LONG>(button.bottom) };
     ClientToScreen(s.hwnd, &anchor);
     auto items = app::BuildViewMenu(tab->view_mode, s.showDetailsPanel,
-        !tab->current_path.empty() && !fs::IsVirtualPath(tab->current_path));
+        !tab->current_path.empty() && !fs::IsVirtualPath(tab->current_path), tab->wall);
     items.back().separator_after=true;
     items.push_back(app::BuildShortcutHints());
     const int cmd = s.menu->TrackPopup(anchor, items);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <d2d1.h>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -70,6 +71,28 @@ using ListGroups = std::vector<ListGroup>;
 
 constexpr float kGroupHeaderDip = 34.0f;
 
+// Photo wall: justified rows of one height, each item as wide as its aspect
+// ratio makes it. Built once per width / size / aspect change, O(n); the
+// layout then finds rows by binary search. Content coordinates.
+struct WallRows {
+    std::vector<int> row_first;  // first view index of each row; back() == item count
+    std::vector<float> row_top;  // y of each row
+    std::vector<float> row_h;
+    std::vector<float> x;        // per view index
+    std::vector<float> w;
+    float content_height = 0.0f;
+    size_t RowCount() const noexcept { return row_top.size(); }
+    int RowOf(int view_index) const noexcept;
+    // Row whose band [top, top + h + gap) holds y; -1 above the first row.
+    int RowAtY(float y) const noexcept;
+};
+// aspects: width / height per view index (<= 0 = not known yet: 4:3). Rows
+// aim at row_px; a full row shrinks a little to fill the width exactly, the
+// last one keeps row_px unless filling it stretches less than 1.25x.
+WallRows BuildWallRows(const std::vector<float>& aspects, float width, float row_px,
+                       float scale, const std::atomic<uint64_t>* generation = nullptr,
+                       uint64_t expected = 0);
+
 // The select action is only offered when the header has room for it.
 inline bool GroupSelectVisible(const D2D1_RECT_F& content, float scale) noexcept {
     return content.right - content.left >= 320.0f * scale;
@@ -98,7 +121,8 @@ public:
     ViewLayout(ViewMode mode, D2D1_RECT_F viewport, size_t item_count,
                float scroll_x, float scroll_y, float scale,
                float row_height_dip = 0.0f, // >0: Details-mode row height override
-               const ListGroups* groups = nullptr); // single-column views only
+               const ListGroups* groups = nullptr, // single-column views only
+               const WallRows* wall = nullptr); // icon grids: photo wall rows
 
     ViewMode Mode() const noexcept { return mode_; }
     const ViewLayoutMetrics& Metrics() const noexcept { return metrics_; }
@@ -141,6 +165,7 @@ private:
     float content_width_ = 0.0f;
     float content_height_ = 0.0f;
     const ListGroups* groups_ = nullptr;
+    const WallRows* wall_ = nullptr;
     std::vector<float> group_top_;   // content-space y of each header
     float header_h_ = 0.0f;
     int visible_rows_ = 0;           // rows outside collapsed groups

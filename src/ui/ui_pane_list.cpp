@@ -12,6 +12,7 @@
 #include "plugin_columns.h"
 #include "plugin_preview.h"
 #include "pane_header_icons.h"
+#include "wall_aspects.h"
 #include "toolbar_layout.h"
 #include "../app/resource.h"
 #include "../app/places.h"
@@ -2525,6 +2526,34 @@ void MainRenderer::DrawListSkeleton(const D2D1_RECT_F& viewport, const Theme& th
     }
 }
 
+std::shared_ptr<const WallRows> MainRenderer::WallRowsFor(const PaneViewModel& vm,
+                                                          const D2D1_RECT_F& viewport,
+                                                          float scale) {
+    const float width = (std::max)(1.0f, viewport.right - viewport.left);
+    const uint64_t version = WallAspects::Instance().Version();
+    const std::wstring identity = vm.path + L"|" +
+        std::to_wstring(static_cast<int>(std::lround(width))) + L"|" +
+        std::to_wstring(static_cast<int>(std::lround(scale * 100.0f)));
+    if (wall_layout_cache_.version == version && wall_layout_cache_.identity == identity &&
+        wall_layout_cache_.rows)
+        return wall_layout_cache_.rows;
+    const size_t count = vm.EntryCount();
+    std::vector<uint64_t> hashes(count, 0);
+    std::vector<float> aspects(count, 0.0f);
+    for (size_t i = 0; i < count; ++i) {
+        const ListEntryView& entry = MakeVisibleEntry(vm, i);
+        if (entry.is_dir || entry.path.empty()) continue;
+        hashes[i] = WallAspects::Hash(entry.path);
+    }
+    WallAspects::Instance().Lookup(hashes.data(), aspects.data(), count);
+    auto rows = std::make_shared<WallRows>(
+        BuildWallRows(aspects, width, 160.0f * scale, scale));
+    wall_layout_cache_.identity = identity;
+    wall_layout_cache_.version = version;
+    wall_layout_cache_.rows = rows;
+    return rows;
+}
+
 void MainRenderer::DrawList(const PaneViewModel& vm, float x, float y, float w, float h,
                             const Theme& theme, int hover_region, int hover_control_index,
                             bool pane_focused, int pane_index) {
@@ -2605,7 +2634,12 @@ void MainRenderer::DrawList(const PaneViewModel& vm, float x, float y, float w, 
     // memory. Changing it while running just parks or wakes lanes.
     thumbnail_cache_.SetParallelism(ThumbnailCache::LanesForPath(vm.path));
     const D2D1_RECT_F viewport = D2D1::RectF(x, y, x + w, y + h);
-    ViewLayout layout(vm.view_mode, viewport, entryCount, vm.scroll_x, vm.scroll_y, scale_, ListRowHeightDip(vm, viewport), vm.Groups());
+    std::shared_ptr<const WallRows> wall_layout;
+    if (vm.wall && (vm.view_mode == ViewMode::ExtraLargeIcons ||
+                    vm.view_mode == ViewMode::LargeIcons ||
+                    vm.view_mode == ViewMode::MediumIcons))
+        wall_layout = WallRowsFor(vm, viewport, scale_);
+    ViewLayout layout(vm.view_mode, viewport, entryCount, vm.scroll_x, vm.scroll_y, scale_, ListRowHeightDip(vm, viewport), vm.Groups(), wall_layout.get());
     const auto [startIdx, endIdx] = layout.VisibleRange();
     const DetailsColumnLayout detailsColumns = DetailsColumns(viewport, vm);
     const bool detailsView = vm.view_mode == ViewMode::Details;
@@ -2705,10 +2739,18 @@ void MainRenderer::DrawList(const PaneViewModel& vm, float x, float y, float w, 
             const bool iconGrid = vm.view_mode == ViewMode::ExtraLargeIcons ||
                                   vm.view_mode == ViewMode::LargeIcons ||
                                   vm.view_mode == ViewMode::MediumIcons;
+            // A photo wall is a state of the icon grid: thumbnails fill the
+            // cell and the name row is dropped.
+            const bool wall = vm.wall && iconGrid;
             D2D1_RECT_F nameRc = layout.NameRect(i);
             const auto changeIt = vm.change_badges.find(src);
             const ChangeBadge* change = changeIt != vm.change_badges.end() && HasChangeBadge(changeIt->second) ? &changeIt->second : nullptr;
             D2D1_RECT_F iconRect = layout.IconRect(i);
+            if (wall) {
+                const float wall_inset = 2.0f * scale_;
+                iconRect = D2D1::RectF(cell.left + wall_inset, cell.top + wall_inset,
+                                       cell.right - wall_inset, cell.bottom - wall_inset);
+            }
             if (change && iconGrid) {
                 const float icon_inset = std::min(18 * scale_, (iconRect.bottom - iconRect.top) * 0.3f);
                 iconRect.top += icon_inset;
@@ -2923,11 +2965,23 @@ void MainRenderer::DrawList(const PaneViewModel& vm, float x, float y, float w, 
                 const float iconY = iconRect.top;
                 const float renderedIconSize = std::min(snappedIconW, snappedIconH);
                 uint32_t media_duration_ms = 0;
+                float wall_aspect = 0.0f;
                 const bool drewThumbnail = !e.record_only && UsesThumbnails(vm.view_mode) &&
-                    DrawEntryThumbnail(dc, iconRect, e, vm.view_mode, vm.view_generation,
-                        ThumbnailRequestPixels(vm.view_mode, renderedIconSize), hidden_alpha, iconGrid, &artwork,
-                        &media_duration_ms)
-                        == PreviewDrawResult::Bitmap;
+                    (wall && !e.is_dir
+                        ? thumbnail_cache_.DrawWallThumbnail(
+                              dc, iconRect, e.path, e.attrs,
+                              ThumbnailRequestPixels(vm.view_mode,
+                                  (std::max)(snappedIconW, snappedIconH)),
+                              vm.view_generation, e.modified_value, e.size_value, hidden_alpha,
+                              &wall_aspect, &media_duration_ms) == PreviewDrawResult::Bitmap
+                        : DrawEntryThumbnail(dc, iconRect, e, vm.view_mode, vm.view_generation,
+                              ThumbnailRequestPixels(vm.view_mode, renderedIconSize), hidden_alpha,
+                              iconGrid, &artwork, &media_duration_ms) ==
+                              PreviewDrawResult::Bitmap);
+                // A decoded thumbnail knows the true aspect; the wall rebuilds
+                // its rows on the next frame when that changes.
+                if (wall && wall_aspect > 0.0f)
+                    WallAspects::Instance().Note(WallAspects::Hash(e.path), wall_aspect);
                 // Photos and videos look alike as thumbnails: say which program
                 // opens the file, and how long a video plays (like Explorer).
                 if (drewThumbnail && thumbnail_badges_ && iconGrid && !e.is_dir && !e.is_link)
@@ -2981,6 +3035,8 @@ void MainRenderer::DrawList(const PaneViewModel& vm, float x, float y, float w, 
                 DrawProtectedBadge(dc, iconGrid ? artwork : iconRect, scale_, theme);
             // Mid-morph the labels are drawn in a second, faded pass.
             if (!draw_text) continue;
+            // The photo wall shows pictures only; names and row actions stay out.
+            if (wall) continue;
 
             float nameX = nameRc.left;
             float textY = nameRc.top;

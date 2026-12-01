@@ -16,7 +16,8 @@ Pulse v1.0.62（部分模块）
 本仓库以 Pulse v1.0.53 的已发布工作树为基线导入，此后由鹿铃项目继续开发。
 文件对话框接管相关模块（src/ipc/picker_*、src/app/picker_host_mode.*、
 src/app/picker_bridge_model.*）移植自 Pulse v1.0.62，并做了命名空间、管道前缀、
-协议标识与能力裁剪。
+协议标识与能力裁剪。照片墙的比例探测与行布局（src/ui/wall_aspects.*，
+以及 src/ui/view_layout.* 中的 WallRows/BuildWallRows）同样来自 Pulse v1.0.62。
 
 ## 二、修改声明
 
