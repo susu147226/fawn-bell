@@ -64,7 +64,10 @@ public:
 
     // (Re)starts the decoders at `position` (100 ns). When paused, only the
     // first frame is shown and the audio waits, ready to resume at once.
-    bool Start(int64_t position, float rate, SIZE box, bool playing, double zoom = 1.0);
+    // `loop` makes FFmpeg repeat the input instead of ending, so a wallpaper
+    // never pays a decoder restart between passes.
+    bool Start(int64_t position, float rate, SIZE box, bool playing, double zoom = 1.0,
+               bool loop = false);
     void SetPlaying(bool playing);
     void SetVolume(float volume, bool muted);
     // The frame due now, or nullptr. Call every few milliseconds.

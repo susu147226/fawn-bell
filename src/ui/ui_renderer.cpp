@@ -765,10 +765,15 @@ void MainRenderer::Render(const WindowViewModel& vm, const D2D1_RECT_F& rect,
 
     if (!embedded_) DrawTitleBar(vm, rect, theme);
     if (vm.settings_open) {
+        // Settings cards are read, not watched: keep them more opaque than
+        // the file pane even when the wallpaper shows strongly through it.
+        const float saved_card_alpha = card_alpha_;
+        card_alpha_ = (std::max)(card_alpha_, 0.60f);
         preview_handler_.Sync(notify_hwnd_, {}, L"", 0, 0, 0, 0, vm.dark,
                               theme.bg, theme.text, false);
         DrawSettings(vm, rect, theme);
         DrawStatusBar(vm, rect, theme);
+        card_alpha_ = saved_card_alpha;
     } else {
         DrawToolbar(vm, rect, theme);
         const bool peek = SidebarPeekVisible(rect.right);

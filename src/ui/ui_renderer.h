@@ -1053,6 +1053,8 @@ struct WindowViewModel {
     std::wstring settings_accent_hex;
     uint32_t settings_accent_rgb = 0;
     bool settings_accent_valid = false;
+    int settings_text_color = -1;
+    int settings_text_color_secondary = -1;
     bool settings_group_on[5] = { true, true, false, false, true };
     // 本地右键菜单 › Luling 菜单 card: selected tab (0 on a file, 1 blank area,
     // 2 row buttons), the hidden-item mask, and where BuiltinMenuItem 0 sits
@@ -1193,6 +1195,8 @@ struct HitTestResult {
         SettingsAccentSaturation,
         SettingsAccentLightness,
         SettingsAccentHex,
+        SettingsTextColor,       // Appearance > text colour: index 0 primary, 1 secondary
+        SettingsTextColorReset,  // follow the theme again
         SettingsTabGradient,  // active tab gradient preset (index = preset)
         SettingsTabGradientStart,
         SettingsTabGradientMid,
@@ -1835,6 +1839,9 @@ public:
         material_.SetVideoFrame(std::move(frame), std::move(path));
     }
     void ClearVideoFrame() { material_.ClearVideoFrame(); }
+    void SuspendWallpaper() { material_.SuspendWallpaper(); }
+    void ResumeWallpaper() { material_.ResumeWallpaper(); }
+    void ReleaseWallpaperFrames() { material_.ReleaseWallpaperFrames(); }
 
     HitTestResult HitTest(const WindowViewModel& vm, const D2D1_RECT_F& rect,
                           float x, float y) const;

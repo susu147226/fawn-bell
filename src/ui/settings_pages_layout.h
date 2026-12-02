@@ -142,6 +142,24 @@ inline float LayoutSettingsAppearance(SettingsLayout& l, const WindowViewModel& 
         }
     }
 
+    y += 12 * scale;
+    l.text_color_card = row(136);
+    for (int i = 0; i < 2; ++i) {
+        const float top = l.text_color_card.top + (8.0f + i * 60.0f) * scale;
+        l.text_color_row[i] = D2D1::RectF(left, top, right, top + 60.0f * scale);
+        const float swatch = 26.0f * scale;
+        l.text_color_swatch[i] = D2D1::RectF(right - 16.0f * scale - swatch,
+                                             top + (60.0f * scale - swatch) / 2.0f,
+                                             right - 16.0f * scale,
+                                             top + (60.0f * scale + swatch) / 2.0f);
+        const float button_w = 80.0f * scale, button_h = 28.0f * scale;
+        l.text_color_reset[i] = D2D1::RectF(
+            l.text_color_swatch[i].left - 8.0f * scale - button_w,
+            top + (60.0f * scale - button_h) / 2.0f,
+            l.text_color_swatch[i].left - 8.0f * scale,
+            top + (60.0f * scale + button_h) / 2.0f);
+    }
+
     y += 24 * scale; l.section[1] = row(28);
     const int effect_columns = right - left < 440 * scale ? 2 : 4;
     const int effect_rows = kWindowEffectCount / effect_columns;

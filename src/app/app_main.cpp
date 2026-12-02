@@ -110,6 +110,7 @@
 #include <dwmapi.h>
 #include <exception>
 #include <process.h>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <queue>
@@ -529,6 +530,53 @@ static bool WindowCloaked(HWND hwnd) {
            cloaked != 0;
 }
 
+// Background animation tiers. A visible, focused window runs at the display
+// rate; visible but unfocused drops to ~10 fps; minimized, hidden or cloaked
+// stops pumping, then releases the video decoder and GPU textures; a long
+// hidden window drops the decoded animation frames too.
+struct WallpaperWindowState {
+    ULONGLONG hidden_since = 0;
+    ULONGLONG last_tick = 0;
+    bool suspended = false;
+    bool frames_released = false;
+};
+static std::map<HWND, WallpaperWindowState> g_wallpaperState;
+constexpr ULONGLONG kSuspendWallpaperAfterMs = 2000;
+constexpr ULONGLONG kReleaseWallpaperFramesAfterMs = 30000;
+constexpr ULONGLONG kUnfocusedWallpaperTickMs = 100;
+
+// A visible but unfocused window can still be watched (side by side, or in
+// front without focus), so focus alone must not slow it down. Only a window
+// fully covered by other top-level windows is throttled; minimized, hidden and
+// cloaked windows are handled separately.
+static bool WindowOccluded(HWND hwnd) {
+    if (!hwnd || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return false;
+    const HWND self = GetAncestor(hwnd, GA_ROOT);
+    const HWND foreground = GetForegroundWindow();
+    if (foreground && GetAncestor(foreground, GA_ROOT) == self) return false;
+    RECT client{};
+    if (!GetClientRect(hwnd, &client) || client.right - client.left < 24 ||
+        client.bottom - client.top < 24)
+        return false;
+    POINT points[5] = {
+        {client.left + 12, client.top + 12},
+        {client.right - 12, client.top + 12},
+        {client.left + 12, client.bottom - 12},
+        {client.right - 12, client.bottom - 12},
+        {(client.left + client.right) / 2, (client.top + client.bottom) / 2},
+    };
+    int tested = 0, covered = 0;
+    for (POINT& point : points) {
+        ClientToScreen(hwnd, &point);
+        const HWND under = WindowFromPoint(point);
+        if (!under) continue;
+        ++tested;
+        const HWND root = GetAncestor(under, GA_ROOT);
+        if (root && root != self) ++covered;
+    }
+    return tested > 0 && covered == tested;
+}
+
 // A forwarded launch: a folder opens as a tab; a launch without a path (Win+E
 // through the shell integration) asks for another window at the current
 // folder, even when that folder is already visible.
@@ -915,6 +963,7 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         s->renderer.SetSidebarCollapsed(s->appPrefs.sidebar_collapsed);
         s->renderer.SetTrayIconDip(static_cast<float>(s->appPrefs.tray_icon_size));
         ApplyAccentFromPrefs(*s, true);
+        ApplyTextColorsFromPrefs(*s);
         ApplyAppWindowChrome(*s);
         bool selection_fixture = false;
 #ifdef LULING_WITH_SELFTEST
@@ -1705,7 +1754,9 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             return 0;
         }
         if (s && wParam == kTimerUi) {
-            SyncUiTimerRate(hwnd, IsWindowVisible(hwnd) && !IsIconic(hwnd));
+            const bool window_visible =
+                IsWindowVisible(hwnd) && !IsIconic(hwnd) && !WindowCloaked(hwnd);
+            SyncUiTimerRate(hwnd, window_visible);
             bool dirty = false;
             if (TickChangeTracking(*s)) dirty = true;
             static bool folderSizeResortWaiting = false;
@@ -1762,21 +1813,55 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             if (TickSidebarRefresh(*s, now)) dirty = true;
             TickSessionAutosave(*s, hwnd, now);
             if (s->renderer.TickDetailsPreview(now)) dirty = true;
-            if (s->renderer.PumpWallpaperAnimation()) {
-                // A GIF/APNG wallpaper keeps the UI timer fast and repaints the
-                // window at the animation's own pace.
-                g_uiTimerPacer.NoteActivity(now);
-                InvalidateRect(hwnd, nullptr, FALSE);
-            }
             {
-                RECT client{};
-                GetClientRect(hwnd, &client);
-                const SIZE client_size{client.right - client.left, client.bottom - client.top};
-                app::SyncBackgroundVideo(hwnd, s->appPrefs.background_image, client_size);
-                if (auto frame = app::TickBackgroundVideo(hwnd)) {
-                    s->renderer.SetVideoFrame(std::move(frame), s->appPrefs.background_image);
-                    g_uiTimerPacer.NoteActivity(now);
-                    InvalidateRect(hwnd, nullptr, FALSE);
+                WallpaperWindowState& wallpaper = g_wallpaperState[hwnd];
+                if (!window_visible) {
+                    if (!wallpaper.hidden_since) wallpaper.hidden_since = now;
+                    const ULONGLONG hidden_ms = now - wallpaper.hidden_since;
+                    if (hidden_ms >= kSuspendWallpaperAfterMs && !wallpaper.suspended) {
+                        wallpaper.suspended = true;
+                        s->renderer.SuspendWallpaper();
+                        app::SetBackgroundVideoActive(hwnd, false);
+                    }
+                    if (hidden_ms >= kReleaseWallpaperFramesAfterMs &&
+                        !wallpaper.frames_released) {
+                        wallpaper.frames_released = true;
+                        s->renderer.ReleaseWallpaperFrames();
+                    }
+                } else {
+                    if (wallpaper.hidden_since) {
+                        wallpaper.hidden_since = 0;
+                        wallpaper.last_tick = 0;
+                        wallpaper.frames_released = false;
+                        if (wallpaper.suspended) {
+                            wallpaper.suspended = false;
+                            s->renderer.ResumeWallpaper();
+                            app::SetBackgroundVideoActive(hwnd, true);
+                            dirty = true;
+                        }
+                    }
+                    const bool smooth = !WindowOccluded(hwnd);
+                    if (smooth || now - wallpaper.last_tick >= kUnfocusedWallpaperTickMs) {
+                        wallpaper.last_tick = now;
+                        if (s->renderer.PumpWallpaperAnimation()) {
+                            // A GIF/APNG wallpaper repaints at its own frame
+                            // times; a watched window keeps the fast timer even
+                            // when it does not own the keyboard focus.
+                            if (smooth) NoteUiActivity(hwnd, true);
+                            InvalidateRect(hwnd, nullptr, FALSE);
+                        }
+                        RECT client{};
+                        GetClientRect(hwnd, &client);
+                        const SIZE client_size{client.right - client.left,
+                                               client.bottom - client.top};
+                        app::SyncBackgroundVideo(hwnd, s->appPrefs.background_image, client_size);
+                        if (auto frame = app::TickBackgroundVideo(hwnd)) {
+                            s->renderer.SetVideoFrame(std::move(frame),
+                                                      s->appPrefs.background_image);
+                            if (smooth) NoteUiActivity(hwnd, true);
+                            InvalidateRect(hwnd, nullptr, FALSE);
+                        }
+                    }
                 }
             }
             if (s->renderer.TickMotion(now)) {
@@ -2856,6 +2941,7 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             RecordP1StartupRollback(*s);
 #endif
             s->framePump.Stop();
+            g_wallpaperState.erase(hwnd);
             app::StopBackgroundVideo(hwnd);
             // Shell registrations and the takeover are process-level: the
             // remaining windows keep using them until the last one goes.

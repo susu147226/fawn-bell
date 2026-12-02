@@ -12,11 +12,14 @@ namespace luling::ui { struct FfmpegFrame; }
 
 namespace luling::app {
 
-// True for files the video player handles: video containers, plus APNG and
-// WebP (the only decoders for their animation are in the FFmpeg pack).
+// True for files the video player handles: video containers and APNG. Animated
+// WebP stays on the material's libwebp decoder.
 bool IsBackgroundVideoPath(const std::wstring& path);
 void SyncBackgroundVideo(HWND window, const std::wstring& path, SIZE client);
 std::shared_ptr<const ui::FfmpegFrame> TickBackgroundVideo(HWND window);
+// Hidden/minimized windows release the decoder; the probed info is kept so
+// showing the window starts it again without another probe.
+void SetBackgroundVideoActive(HWND window, bool active);
 void StopBackgroundVideo(HWND window);
 
 } // namespace luling::app

@@ -403,6 +403,50 @@ void MainRenderer::DrawSettingsPages(const WindowViewModel& vm, const D2D1_RECT_
                           I::SettingsAccentLightness, L"%");
         }
 
+        draw_card(lay.text_color_card);
+        {
+            const int color_values[2] = {vm.settings_text_color, vm.settings_text_color_secondary};
+            const D2D1_COLOR_F fallback[2] = {theme.text, theme.text_secondary};
+            auto text_color_row = [&](int i, const wchar_t* title, const wchar_t* desc) {
+                const int color = color_values[i];
+                const bool custom = color >= 0;
+                label(lay.text_color_row[i], title, desc, L"\xE8D3",
+                      lay.text_color_reset[i].left - 12 * scale_);
+                const D2D1_COLOR_F ink =
+                    custom ? ContrastSafeText(HexColor(static_cast<uint32_t>(color)), theme.bg,
+                                              i == 0 ? 4.5f : 3.0f)
+                           : fallback[i];
+                MakeBrush(dc, ink, brAccent_);
+                dc->FillRoundedRectangle(
+                    D2D1::RoundedRect(lay.text_color_swatch[i], 5 * scale_, 5 * scale_),
+                    brAccent_.get());
+                MakeBrush(dc, theme.stroke_card, brStrokeCard_);
+                dc->DrawRoundedRectangle(
+                    D2D1::RoundedRect(lay.text_color_swatch[i], 5 * scale_, 5 * scale_),
+                    brStrokeCard_.get(), 1);
+                fluent::ControlState state{};
+                state.enabled = custom;
+                state.hovered = IsHovered(vm, H::SettingsTextColorReset, i);
+                if (custom) {
+                    painter_.DrawButton({lay.text_color_reset[i],
+                                         l10n::Pick(L"跟随主题", L"Follow theme"), L"",
+                                         fluent::ButtonKind::Standard, state});
+                } else {
+                    painter_.DrawText(l10n::Pick(L"跟随主题", L"Follow theme"),
+                                      lay.text_color_reset[i], compositor_->SmallFormat(),
+                                      theme.text_secondary,
+                                      fluent::HorizontalAlignment::Center);
+                }
+            };
+            text_color_row(0, l10n::Pick(L"主文字", L"Primary text"),
+                           l10n::Pick(L"文件名、列表与主要标签的颜色，自动保证对比度。",
+                                      L"Colour for file names, lists and main labels; contrast is kept readable."));
+            divider(lay.text_color_row[0]);
+            text_color_row(1, l10n::Pick(L"次要文字", L"Secondary text"),
+                           l10n::Pick(L"说明、路径与辅助信息的颜色，自动保证对比度。",
+                                      L"Colour for captions, paths and helper text; contrast is kept readable."));
+        }
+
         section_title(1, pages_text::AppearanceBackdrop());
         draw_card(span(lay.effect_card, lay.wallpaper_blur_card));
         {

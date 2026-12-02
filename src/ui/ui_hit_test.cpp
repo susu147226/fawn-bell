@@ -429,6 +429,20 @@ HitTestResult MainRenderer::HitTest(const WindowViewModel& vm, const D2D1_RECT_F
                         }
                     }
                 }
+                for (int i = 0; i < 2; ++i) {
+                    if (ContainsPt(lay.text_color_reset[i], x, y)) {
+                        r.region = HitTestResult::SettingsTextColorReset;
+                        r.index = i;
+                        return r;
+                    }
+                }
+                for (int i = 0; i < 2; ++i) {
+                    if (ContainsPt(lay.text_color_row[i], x, y)) {
+                        r.region = HitTestResult::SettingsTextColor;
+                        r.index = i;
+                        return r;
+                    }
+                }
                 for (int i = 0; i < 3; ++i) {
                     if (ContainsPt(lay.density_row[i], x, y)) {
                         r.region = HitTestResult::SettingsDensity;

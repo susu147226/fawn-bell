@@ -77,6 +77,13 @@ public:
     // cover only while that path is the requested background.
     void SetVideoFrame(std::shared_ptr<const FfmpegFrame> frame, std::wstring path);
     void ClearVideoFrame();
+    // Minimized, hidden or cloaked: stop drawing the wallpaper and release its
+    // GPU textures. Decoded animation frames stay until ReleaseWallpaperFrames.
+    void SuspendWallpaper();
+    void ResumeWallpaper();
+    // Very long hidden periods: drop the decoded frames as well; the next draw
+    // decodes the image again.
+    void ReleaseWallpaperFrames();
     bool HasVideoFrame() const noexcept { return video_frame_ != nullptr; }
 
     // Paints the sampled material. Returns false when there is nothing to sample
@@ -107,7 +114,9 @@ private:
     std::vector<uint32_t> animation_delays_ms_;
     size_t animation_index_ = 0;
     ULONGLONG animation_next_ = 0;
-    ULONGLONG animation_repaint_ = 0;
+    bool wallpaper_suspended_ = false;
+    ULONGLONG blurred_bake_next_ = 0;
+    ULONGLONG sampled_bake_next_ = 0;
     std::shared_ptr<const FfmpegFrame> video_frame_;
     std::wstring video_path_;
     ComPtr<ID2D1Bitmap1> video_bitmap_;

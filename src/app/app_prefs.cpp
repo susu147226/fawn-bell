@@ -135,6 +135,8 @@ void AppPrefs::ResetToDefaults() {
     accent_h = 206;
     accent_s = 100;
     accent_l = 38;
+    text_color = -1;
+    text_color_secondary = -1;
     custom_tag_colors.clear();
     shortcut_bindings.clear();
     duplicate_scan_scope = 0;
@@ -331,6 +333,8 @@ std::wstring AppPrefs::ToJson() const {
     out += L",\n  \"accent_h\":" + std::to_wstring(accent_h);
     out += L",\n  \"accent_s\":" + std::to_wstring(accent_s);
     out += L",\n  \"accent_l\":" + std::to_wstring(accent_l);
+    out += L",\n  \"text_color\":" + std::to_wstring(text_color);
+    out += L",\n  \"text_color_secondary\":" + std::to_wstring(text_color_secondary);
     out += L",\n  \"custom_tag_colors\":[";
     for (size_t i = 0; i < custom_tag_colors.size(); ++i) {
         wchar_t hex[8]{};
@@ -531,6 +535,10 @@ bool AppPrefs::FromJson(const std::wstring& json) {
     accent_h = std::clamp(luling::json::ExtractInt(json, L"accent_h", 206), 0, 359);
     accent_s = std::clamp(luling::json::ExtractInt(json, L"accent_s", 100), 0, 100);
     accent_l = std::clamp(luling::json::ExtractInt(json, L"accent_l", 38), 0, 100);
+    text_color = luling::json::ExtractInt(json, L"text_color", -1);
+    if (text_color < 0 || text_color > 0xFFFFFF) text_color = -1;
+    text_color_secondary = luling::json::ExtractInt(json, L"text_color_secondary", -1);
+    if (text_color_secondary < 0 || text_color_secondary > 0xFFFFFF) text_color_secondary = -1;
     uint32_t accent_parsed = 0;
     if (!accent_rgb.empty() && ParseAccentRgb(accent_rgb, accent_parsed)) {
         wchar_t hex[8]{};

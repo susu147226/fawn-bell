@@ -117,9 +117,12 @@ void ClearTextWidthCache() {
                 static constexpr float cover[5] = {0.85f, 0.70f, 0.55f, 0.40f, 0.25f};
                 return {LerpStops(t, cover), 0.0f, 0.0f};
             }
-            static constexpr float kTitle[5] = {0.70f, 0.60f, 0.50f, 0.40f, 0.30f};
-            static constexpr float kSheet[5] = {0.80f, 0.68f, 0.55f, 0.45f, 0.35f};
-            static constexpr float kCard[5] = {0.97f, 0.94f, 0.90f, 0.85f, 0.78f};
+            static constexpr float kTitle[5] = {0.58f, 0.50f, 0.43f, 0.34f, 0.24f};
+            static constexpr float kSheet[5] = {0.62f, 0.55f, 0.47f, 0.38f, 0.28f};
+            // The pane card is the large surface the user watches the
+            // wallpaper through; keep it much lighter than the settings cards,
+            // which are clamped back up in MainRenderer::Render.
+            static constexpr float kCard[5] = {0.32f, 0.32f, 0.30f, 0.26f, 0.20f};
             a.title = LerpStops(t, kTitle);
             a.sheet = LerpStops(t, kSheet);
             a.card = LerpStops(t, kCard);
@@ -127,6 +130,7 @@ void ClearTextWidthCache() {
             if (wallpaper_blur <= 0) {
                 a.title = (std::min)(1.0f, a.title + 0.10f);
                 a.sheet = (std::min)(1.0f, a.sheet + 0.12f);
+                a.card = (std::min)(1.0f, a.card + 0.08f);
             }
             return a;
         }
@@ -2274,6 +2278,10 @@ struct SettingsLayout {
     D2D1_RECT_F accent_custom_cells[3][3]{};
     D2D1_RECT_F accent_swatch{};
     D2D1_RECT_F accent_hex_rect{};
+    D2D1_RECT_F text_color_card{};
+    D2D1_RECT_F text_color_row[2]{};
+    D2D1_RECT_F text_color_swatch[2]{};
+    D2D1_RECT_F text_color_reset[2]{};
     D2D1_RECT_F effect_card{};
     D2D1_RECT_F effect_row[kWindowEffectCount]{};
     D2D1_RECT_F density_card{};

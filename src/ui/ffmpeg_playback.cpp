@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cwchar>
+#include <cwctype>
 
 #pragma comment(lib, "winmm.lib")
 
@@ -19,6 +20,16 @@ std::wstring Seconds(int64_t t) {
     const int64_t ms = (std::max)(int64_t{0}, t) / 10'000;
     swprintf_s(text, L"%lld.%03lld", ms / 1000, ms % 1000);
     return text;
+}
+
+// Animated pictures have their own loop flag; -stream_loop cannot rewind a
+// PNG/GIF demuxer, and makes APNG fail to decode.
+bool LoopedImageInput(const std::wstring& path) {
+    const size_t dot = path.find_last_of(L'.');
+    if (dot == std::wstring::npos) return false;
+    std::wstring ext = path.substr(dot);
+    for (wchar_t& c : ext) c = static_cast<wchar_t>(std::towlower(c));
+    return ext == L".png" || ext == L".apng" || ext == L".gif" || ext == L".webp";
 }
 
 } // namespace
@@ -167,7 +178,8 @@ void FfmpegPlayback::Stop() {
     stepped_frame_.reset();
 }
 
-bool FfmpegPlayback::Start(int64_t position, float rate, SIZE box, bool playing, double zoom) {
+bool FfmpegPlayback::Start(int64_t position, float rate, SIZE box, bool playing, double zoom,
+                           bool loop) {
     Stop();
     stop_.store(false);
     zoom_ = zoom > 0.01 ? zoom : 1.0;
@@ -182,6 +194,9 @@ bool FfmpegPlayback::Start(int64_t position, float rate, SIZE box, bool playing,
     wall_tick_ = GetTickCount64();
     const std::wstring input = ffmpeg::QuoteArgument(ffmpeg::InputArgument(path_));
     const std::wstring seek = start_ > 0 ? L" -ss " + Seconds(start_) : std::wstring();
+    const std::wstring loop_arg =
+        !loop ? std::wstring()
+              : (LoopedImageInput(path_) ? L" -ignore_loop 0" : L" -stream_loop -1");
     bool any = false;
 
     if (info_.video) {
@@ -197,7 +212,8 @@ bool FfmpegPlayback::Start(int64_t position, float rate, SIZE box, bool playing,
         // bilinear visibly softened the result.
         swprintf_s(filter, L"fps=%.4f,scale=%ld:%ld:flags=bicubic,format=bgra", out_fps_,
                    frame_size_.cx, frame_size_.cy);
-        const std::wstring args = L"-hide_banner -nostdin -nostats -loglevel error" + seek + L" -i " + input +
+        const std::wstring args = L"-hide_banner -nostdin -nostats -loglevel error" + loop_arg + seek +
+            L" -i " + input +
             L" -map 0:v:0 -an -sn -dn -vf " + ffmpeg::QuoteArgument(filter) + L" -f rawvideo -pix_fmt bgra pipe:1";
         ffmpeg::LaunchOptions options;
         options.priority = NORMAL_PRIORITY_CLASS;
@@ -232,8 +248,8 @@ bool FfmpegPlayback::Start(int64_t position, float rate, SIZE box, bool playing,
         if (wave_event_ && waveOutOpen(&wave_, WAVE_MAPPER, &format, reinterpret_cast<DWORD_PTR>(wave_event_),
                                        0, CALLBACK_EVENT) == MMSYSERR_NOERROR) {
             if (!playing_) waveOutPause(wave_);
-            std::wstring args = L"-hide_banner -nostdin -nostats -loglevel error" + seek + L" -i " + input +
-                L" -map 0:a:0 -vn -sn -dn";
+            std::wstring args = L"-hide_banner -nostdin -nostats -loglevel error" + loop_arg + seek +
+                L" -i " + input + L" -map 0:a:0 -vn -sn -dn";
             const std::wstring tempo = FfmpegTempoFilter(rate_);
             if (!tempo.empty()) args += L" -af " + tempo;
             args += L" -ac 2 -ar 48000 -f s16le pipe:1";

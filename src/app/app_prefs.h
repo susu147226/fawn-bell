@@ -178,6 +178,9 @@ struct AppPrefs {
     int accent_h = 206;
     int accent_s = 100;
     int accent_l = 38;
+    // Custom text colours (0xRRGGBB), -1 follows the light/dark theme.
+    int text_color = -1;
+    int text_color_secondary = -1;
     // Tag colors the user added via the custom color dialog (0xRRGGBB),
     // appended after the seven Finder defaults in the swatch strip.
     std::vector<uint32_t> custom_tag_colors;

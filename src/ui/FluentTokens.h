@@ -108,6 +108,51 @@ inline D2D1_COLOR_F AutoAccentText(D2D1_COLOR_F accent) noexcept {
     return y < 0.5f ? HexColor(0xFFFFFF) : HexColor(0x000000);
 }
 
+// Process-wide custom text colours (-1 keeps the theme's own colour). Applied
+// by MakeTheme so the main window, settings and every dialog agree.
+struct CustomTextColors {
+    int primary = -1;
+    int secondary = -1;
+};
+
+inline CustomTextColors& MutableCustomTextColors() noexcept {
+    static CustomTextColors colors;
+    return colors;
+}
+
+inline void SetCustomTextColors(int primary_rgb, int secondary_rgb) noexcept {
+    const auto valid = [](int value) {
+        return value >= 0 && value <= 0xFFFFFF ? value : -1;
+    };
+    CustomTextColors& colors = MutableCustomTextColors();
+    colors.primary = valid(primary_rgb);
+    colors.secondary = valid(secondary_rgb);
+}
+
+inline float ColorLuminance(D2D1_COLOR_F c) noexcept {
+    const auto channel = [](float value) {
+        return value <= 0.03928f ? value / 12.92f
+                                 : std::pow((value + 0.055f) / 1.055f, 2.4f);
+    };
+    return 0.2126f * channel(c.r) + 0.7152f * channel(c.g) + 0.0722f * channel(c.b);
+}
+
+inline D2D1_COLOR_F ContrastSafeText(D2D1_COLOR_F color, D2D1_COLOR_F background,
+                                     float minimum_ratio) noexcept {
+    const float background_luminance = ColorLuminance(background);
+    const D2D1_COLOR_F target = background_luminance > 0.35f ? HexColor(0x000000)
+                                                              : HexColor(0xFFFFFF);
+    const auto ratio = [&](D2D1_COLOR_F value) {
+        const float luminance = ColorLuminance(value);
+        return ((std::max)(luminance, background_luminance) + 0.05f) /
+               ((std::min)(luminance, background_luminance) + 0.05f);
+    };
+    D2D1_COLOR_F result = color;
+    for (int step = 1; step <= 20 && ratio(result) < minimum_ratio; ++step)
+        result = MixColor(color, target, static_cast<float>(step) / 20.0f);
+    return result;
+}
+
 // Layout metrics in DIPs at 100% scale. Scaled at use (SetScale, etc.).
 inline constexpr float kTitleBarHeight = 48.0f;
 
@@ -189,6 +234,19 @@ struct Theme {
     float scrollbar_hover = 6.0f;
     float focus_ring = 2.0f;
 };
+
+inline void ApplyCustomTextColors(Theme& theme) noexcept {
+    const CustomTextColors& colors = MutableCustomTextColors();
+    if (colors.primary >= 0) {
+        theme.text = ContrastSafeText(HexColor(static_cast<uint32_t>(colors.primary)),
+                                      theme.bg, 4.5f);
+        theme.text_disabled = MixColor(theme.text, theme.bg, 0.62f);
+    }
+    if (colors.secondary >= 0) {
+        theme.text_secondary = ContrastSafeText(
+            HexColor(static_cast<uint32_t>(colors.secondary)), theme.bg, 3.0f);
+    }
+}
 
 enum class ThemeMode { Auto, Light, Dark };
 
@@ -395,6 +453,7 @@ inline Theme MakeTheme(bool dark, D2D1_COLOR_F accent) noexcept {
         t.fps_bg = WithAlpha(HexColor(0x303B50), 0.85f);
         t.fps_text = HexColor(0xFFFFFF);
     }
+    ApplyCustomTextColors(t);
     return t;
 }
 

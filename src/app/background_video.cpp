@@ -4,6 +4,7 @@
 #include "../common/preview_packs.h"
 #include "../ui/ffmpeg_playback.h"
 
+#include <algorithm>
 #include <cwctype>
 #include <cstring>
 #include <map>
@@ -20,6 +21,7 @@ struct Player {
     std::unique_ptr<ui::FfmpegPlayback> playback;
     bool probing = false;
     bool failed = false;
+    bool active = true;
 };
 
 // The probe runs detached; keep the registry alive through process exit so a
@@ -85,12 +87,24 @@ std::wstring LowerExtension(std::wstring_view path) {
 
 bool SameSize(SIZE a, SIZE b) { return a.cx == b.cx && a.cy == b.cy; }
 
+// The wallpaper is stretched over the window; decoding the full window at 4K
+// wastes a lot of pipe and upload bandwidth for little visible gain. Animated
+// WebP is decoded by the material's libwebp path instead of FFmpeg.
+SIZE WallpaperVideoBox(SIZE client) {
+    const LONG long_edge = (std::max)(client.cx, client.cy);
+    constexpr LONG kMaxEdge = 1280;
+    if (long_edge <= kMaxEdge || long_edge <= 0) return client;
+    const double scale = static_cast<double>(kMaxEdge) / static_cast<double>(long_edge);
+    return {(std::max)(16L, static_cast<LONG>(client.cx * scale)),
+            (std::max)(16L, static_cast<LONG>(client.cy * scale))};
+}
+
 } // namespace
 
 bool IsBackgroundVideoPath(const std::wstring& path) {
     const std::wstring ext = LowerExtension(path);
     if (ext.empty()) return false;
-    if (ext == L".apng" || ext == L".webp") return true;
+    if (ext == L".apng") return true;
     return ffmpeg::IsVideoExtension(ext);
 }
 
@@ -100,6 +114,7 @@ void SyncBackgroundVideo(HWND window, const std::wstring& path, SIZE client) {
         StopBackgroundVideo(window);
         return;
     }
+    const SIZE box = WallpaperVideoBox(client);
     std::lock_guard lock(PlayerMutex());
     auto& player = Players()[window];
     if (!player) player = std::make_shared<Player>();
@@ -109,10 +124,10 @@ void SyncBackgroundVideo(HWND window, const std::wstring& path, SIZE client) {
         player->playback.reset();
         player->probing = false;
         player->failed = false;
-        player->size = client;
-    } else if (!SameSize(player->size, client)) {
-        player->size = client;
-        if (player->playback) player->playback->Start(0, 1.0f, client, true, 1.0);
+        player->size = box;
+    } else if (!SameSize(player->size, box)) {
+        player->size = box;
+        if (player->playback) player->playback->Start(0, 1.0f, box, true, 1.0, true);
     }
     if (player->info || player->probing || player->failed) return;
     const std::wstring ffmpeg = packs::PackToolPath(packs::PackId::Media, L"ffmpeg.exe");
@@ -143,13 +158,14 @@ std::shared_ptr<const ui::FfmpegFrame> TickBackgroundVideo(HWND window) {
     if (it == Players().end()) return nullptr;
     const std::shared_ptr<Player>& player = it->second;
     if (!player || player->failed || !player->info) return nullptr;
+    if (!player->active) return nullptr;
     if (!player->playback) {
         const std::wstring ffmpeg = packs::PackToolPath(packs::PackId::Media, L"ffmpeg.exe");
         if (ffmpeg.empty()) return nullptr;
         player->playback =
             std::make_unique<ui::FfmpegPlayback>(ffmpeg, player->path, *player->info);
         player->playback->SetVolume(0.0f, true);
-        if (!player->playback->Start(0, 1.0f, player->size, true, 1.0)) {
+        if (!player->playback->Start(0, 1.0f, player->size, true, 1.0, true)) {
             player->playback.reset();
             player->failed = true;
             return nullptr;
@@ -157,7 +173,7 @@ std::shared_ptr<const ui::FfmpegFrame> TickBackgroundVideo(HWND window) {
     }
     auto frame = player->playback->Pump();
     if (!frame && player->playback->Ended()) {
-        player->playback->Start(0, 1.0f, player->size, true, 1.0);
+        player->playback->Start(0, 1.0f, player->size, true, 1.0, true);
         frame = player->playback->Pump();
     }
     if (player->playback->Failed()) {
@@ -178,6 +194,19 @@ void StopBackgroundVideo(HWND window) {
         removed = std::move(it->second);
         Players().erase(it);
     }
+}
+
+void SetBackgroundVideoActive(HWND window, bool active) {
+    if (!window) return;
+    std::lock_guard lock(PlayerMutex());
+    const auto it = Players().find(window);
+    if (it == Players().end()) return;
+    const std::shared_ptr<Player>& player = it->second;
+    if (!player) return;
+    player->active = active;
+    // Hidden windows stop the decoder and its ffmpeg process outright. The
+    // probed info is kept, so showing the window restarts without re-probing.
+    if (!active) player->playback.reset();
 }
 
 } // namespace luling::app

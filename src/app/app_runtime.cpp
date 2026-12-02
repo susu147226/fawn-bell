@@ -931,6 +931,8 @@ void FillPaneSlots(AppState& s, ui::WindowViewModel& vm) {
                 swprintf_s(hex, L"%06X", vm.settings_accent_rgb & 0xFFFFFFu);
                 vm.settings_accent_hex = hex;
             }
+            vm.settings_text_color = s.appPrefs.text_color;
+            vm.settings_text_color_secondary = s.appPrefs.text_color_secondary;
             vm.settings_index_service = s.index.Connected() && s.index.ServiceMode();
             vm.settings_index_installed = s.settings.service_installed();
             // Index and network-index texts are Simplified (most come from

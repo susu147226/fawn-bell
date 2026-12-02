@@ -2914,6 +2914,10 @@ void ApplyAccentFromPrefs(AppState& s, bool snap_picker) {
     if (s.operationWindow) s.operationWindow->SetTheme(s.darkMode, s.accentColor);
 }
 
+void ApplyTextColorsFromPrefs(AppState& s) {
+    ui::SetCustomTextColors(s.appPrefs.text_color, s.appPrefs.text_color_secondary);
+}
+
 namespace {
 
 bool QuickPreviewItemAt(AppState& s, const app::Tab& tab, int index, ui::QuickPreviewItem& item) {
@@ -3263,6 +3267,8 @@ void ApplySettingsEffects(AppState& s, app::SettingsEffect effects) {
     }
     if (app::HasEffect(effects, app::SettingsEffect::Accent))
         ApplyAccentFromPrefs(s, false);
+    if (app::HasEffect(effects, app::SettingsEffect::TextColor))
+        ApplyTextColorsFromPrefs(s);
     if (app::HasEffect(effects, app::SettingsEffect::WindowMaterial)) {
         s.renderer.InvalidateWallpaper();
         ApplyAppWindowChrome(s);

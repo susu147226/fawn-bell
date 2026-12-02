@@ -38,6 +38,7 @@ enum class SettingsEffect : uint32_t {
     TextRendering = 1u << 12,
     UiFontSize = 1u << 13,
     TreeView = 1u << 14,
+    TextColor = 1u << 15,
 };
 
 constexpr SettingsEffect operator|(SettingsEffect left, SettingsEffect right) noexcept {
@@ -232,6 +233,7 @@ public:
     bool ui_bound() const noexcept { return prefs_ != nullptr; }
     void WindowEffect(std::wstring_view effect_id);
     void AccentChoice(bool system_choice, uint32_t rgb);
+    void TextColor(int index, int rgb);
     void RowHeight(int index);
     void MtimeStyle(int index);
     void MtimeMarkDays(int index);

@@ -1091,6 +1091,7 @@ ID2D1Bitmap* WindowMaterial::SourceBitmap(const std::wstring& path) {
         ResetGpuResources();
         return nullptr;
     }
+    if (wallpaper_suspended_) return nullptr;
     if (video_frame_ && video_path_ == path) {
         const FfmpegFrame& frame = *video_frame_;
         const UINT stride = frame.width * 4;
@@ -1208,11 +1209,10 @@ bool WindowMaterial::DecodeFailedForTesting(const std::wstring& path) {
 #endif
 
 bool WindowMaterial::PumpWallpaperAnimation() {
-    if (!animated_ || animation_frames_.empty()) return false;
-    const ULONGLONG now = GetTickCount64();
-    if (now < animation_repaint_) return false;
-    animation_repaint_ = now + 30;
-    return true;
+    if (wallpaper_suspended_ || !animated_ || animation_frames_.empty()) return false;
+    // Repaint when the next frame is actually due, not on a fixed cadence:
+    // slow GIFs no longer redraw the window several times per frame.
+    return GetTickCount64() >= animation_next_;
 }
 
 void WindowMaterial::SetVideoFrame(std::shared_ptr<const FfmpegFrame> frame, std::wstring path) {
@@ -1228,6 +1228,51 @@ void WindowMaterial::ClearVideoFrame() {
     video_bitmap_.reset();
     video_dc_ = nullptr;
     video_dirty_ = true;
+}
+
+void WindowMaterial::SuspendWallpaper() {
+    wallpaper_suspended_ = true;
+    video_frame_.reset();
+    video_path_.clear();
+    video_bitmap_.reset();
+    video_dc_ = nullptr;
+    video_dirty_ = true;
+    for (WallpaperFrame& frame : animation_frames_) {
+        frame.bitmap.reset();
+        frame.dc = nullptr;
+    }
+    blurred_bake_next_ = 0;
+    sampled_bake_next_ = 0;
+    ResetGpuResources();
+}
+
+void WindowMaterial::ResumeWallpaper() {
+    wallpaper_suspended_ = false;
+    blurred_bake_next_ = 0;
+    sampled_bake_next_ = 0;
+}
+
+void WindowMaterial::ReleaseWallpaperFrames() {
+    SuspendWallpaper();
+    animated_ = false;
+    animation_path_.clear();
+    animation_frames_.clear();
+    animation_delays_ms_.clear();
+    animation_index_ = 0;
+    animation_next_ = 0;
+    source_pixels_.clear();
+    source_pixels_path_.clear();
+    source_width_ = 0;
+    source_height_ = 0;
+    source_stride_ = 0;
+    source_failed_.clear();
+    requested_path_.clear();
+    if (decode_worker_) {
+        std::lock_guard<std::mutex> lock(decode_worker_->mutex);
+        requested_generation_ = ++decode_worker_->next_generation;
+        decode_worker_->request = {};
+        decode_worker_->completed.reset();
+    }
 }
 
 bool WindowMaterial::DrawSourceCover(ID2D1DeviceContext* dc, const D2D1_RECT_F& dest,
@@ -1265,17 +1310,16 @@ ID2D1Bitmap* WindowMaterial::EnsureBlurred(ID2D1DeviceContext* dc, const D2D1_RE
     const int sw = (std::max)(2, static_cast<int>(dw * scale + 0.5f));
     const int sh = (std::max)(2, static_cast<int>(dh * scale + 0.5f));
 
-    // An animated or video wallpaper bakes every frame: the cached blur would
-    // otherwise freeze on the first frame.
+    // An animated or video wallpaper changes every frame. Rebake the blur on a
+    // 20 fps cadence instead of once per video frame: the Gaussian graph is the
+    // most expensive part of the frame and otherwise caps playback smoothness.
     const bool animated =
         (animated_ && animation_path_ == path) || (video_frame_ && video_path_ == path);
-    if (!animated && blurred_.get() && blurred_dc_ == dc && blurred_path_ == path &&
-        std::abs(blurred_px_ - blur_px) < 0.5f) {
-        // Same resize tolerance as EnsureSampled: skip rebakes on every WM_SIZE tick.
-        if (std::abs(blurred_w_ - sw) <= (std::max)(16, sw / 8) &&
-            std::abs(blurred_h_ - sh) <= (std::max)(16, sh / 8)) {
-            return blurred_.get();
-        }
+    if (blurred_.get() && blurred_dc_ == dc && blurred_path_ == path &&
+        std::abs(blurred_px_ - blur_px) < 0.5f &&
+        std::abs(blurred_w_ - sw) <= (std::max)(16, sw / 8) &&
+        std::abs(blurred_h_ - sh) <= (std::max)(16, sh / 8)) {
+        if (!animated || GetTickCount64() < blurred_bake_next_) return blurred_.get();
     }
 
     ComPtr<ID2D1Bitmap1> cover_bitmap;
@@ -1329,6 +1373,7 @@ ID2D1Bitmap* WindowMaterial::EnsureBlurred(ID2D1DeviceContext* dc, const D2D1_RE
     blurred_w_ = sw;
     blurred_h_ = sh;
     blurred_dc_ = dc;
+    blurred_bake_next_ = GetTickCount64() + 50;
     return blurred_.get();
 }
 
@@ -1348,7 +1393,7 @@ ID2D1Bitmap* WindowMaterial::EnsureSampled(ID2D1DeviceContext* dc, const D2D1_RE
 
     const bool animated =
         (animated_ && animation_path_ == path) || (video_frame_ && video_path_ == path);
-    if (!animated && sampled_.get() && sampled_dc_ == dc && sampled_path_ == path &&
+    if (sampled_.get() && sampled_dc_ == dc && sampled_path_ == path &&
         sampled_effect_ == effect && sampled_dark_ == dark) {
         // Interactive resize can deliver a WM_SIZE for every pixel. Reusing
         // a nearby sample avoids rebuilding the full blur graph on each tick;
@@ -1356,7 +1401,8 @@ ID2D1Bitmap* WindowMaterial::EnsureSampled(ID2D1DeviceContext* dc, const D2D1_RE
         const int tolerance_w = (std::max)(16, sw / 8);
         const int tolerance_h = (std::max)(16, sh / 8);
         if (std::abs(sampled_w_ - sw) <= tolerance_w &&
-            std::abs(sampled_h_ - sh) <= tolerance_h) {
+            std::abs(sampled_h_ - sh) <= tolerance_h &&
+            (!animated || GetTickCount64() < sampled_bake_next_)) {
             return sampled_.get();
         }
     }
@@ -1414,6 +1460,7 @@ ID2D1Bitmap* WindowMaterial::EnsureSampled(ID2D1DeviceContext* dc, const D2D1_RE
     sampled_w_ = sw;
     sampled_h_ = sh;
     sampled_dc_ = dc;
+    sampled_bake_next_ = GetTickCount64() + 50;
     return sampled_.get();
 }
 

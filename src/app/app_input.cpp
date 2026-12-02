@@ -37,6 +37,7 @@
 #include "../ui/quick_preview_window.h"
 #include "../ui/typography.h"
 #include "../ui/color_picker.h"
+#include "../ui/FluentTokens.h"
 #include "../common/localization.h"
 #include "../common/text_format.h"
 #include "../common/path_utils.h"
@@ -2588,6 +2589,36 @@ LRESULT HandleLButtonDown(AppState* s, HWND hwnd, UINT msg, WPARAM wParam, LPARA
             if (ui::ColorPickerPopup::Pick(s->hwnd, &s->compositor, s->menu.get(), s->scale,
                                            screen_pt, initial, s->darkMode, picked))
                 s->settings.AccentChoice(false, picked);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        if (hit.region == ui::HitTestResult::SettingsTextColorReset) {
+            s->settings.TextColor(std::clamp(hit.index, 0, 1), -1);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        if (hit.region == ui::HitTestResult::SettingsTextColor) {
+            const int index = std::clamp(hit.index, 0, 1);
+            const int current = index == 0 ? s->appPrefs.text_color
+                                           : s->appPrefs.text_color_secondary;
+            uint32_t initial = 0;
+            if (current >= 0) {
+                initial = static_cast<uint32_t>(current);
+            } else {
+                const ui::Theme theme = ui::MakeTheme(s->darkMode, s->accentColor);
+                const D2D1_COLOR_F color = index == 0 ? theme.text : theme.text_secondary;
+                const auto to_byte = [](float value) {
+                    return static_cast<uint32_t>(
+                        std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
+                };
+                initial = (to_byte(color.r) << 16) | (to_byte(color.g) << 8) | to_byte(color.b);
+            }
+            uint32_t picked = initial;
+            POINT screen_pt{};
+            GetCursorPos(&screen_pt);
+            if (ui::ColorPickerPopup::Pick(s->hwnd, &s->compositor, s->menu.get(), s->scale,
+                                           screen_pt, initial, s->darkMode, picked))
+                s->settings.TextColor(index, static_cast<int>(picked));
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }

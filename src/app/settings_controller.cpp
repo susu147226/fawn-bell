@@ -788,6 +788,15 @@ void SettingsController::AccentChoice(bool system_choice, uint32_t rgb) {
     SaveAndApply(SettingsEffect::Accent);
 }
 
+void SettingsController::TextColor(int index, int rgb) {
+    if (!prefs_ || (index != 0 && index != 1)) return;
+    int& target = index == 0 ? prefs_->text_color : prefs_->text_color_secondary;
+    if (rgb < 0 || rgb > 0xFFFFFF) rgb = -1;
+    if (target == rgb) return;
+    target = rgb;
+    SaveAndApply(SettingsEffect::TextColor);
+}
+
 void SettingsController::RowHeight(int index) {
     static constexpr int values[] = {28, 34, 40};
     if (prefs_ && SelectValue(index, values, prefs_->row_height))
