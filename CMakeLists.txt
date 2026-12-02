@@ -260,6 +260,14 @@ target_link_libraries(luling_duplicate_scan_test PRIVATE ole32)
 add_executable(luling_drag_drop_test src/bench/drag_drop_test_main.cpp src/fs/fs_enum.cpp)
 target_link_libraries(luling_drag_drop_test PRIVATE ole32 shell32 uuid user32 netapi32 mpr luling_localization)
 
+# AI 助手的只读文件工具 (find_files / search_content / read_file).
+add_executable(luling_ai_tools_test
+    src/bench/ai_tools_test_main.cpp
+    src/app/ai_tools_read.cpp
+    src/fs/fs_enum.cpp
+    src/common/json_value.cpp)
+target_link_libraries(luling_ai_tools_test PRIVATE ole32 shell32 uuid user32 netapi32 mpr luling_localization)
+
 add_executable(luling_drop_staging_test src/bench/drop_staging_test.cpp src/app/drop_staging.cpp)
 add_executable(luling_drop_staging_failure_test src/bench/drop_staging_failure_test.cpp)
 

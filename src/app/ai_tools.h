@@ -32,9 +32,17 @@ std::wstring ToolTitle(const std::string& name);
 // get_state reads AppState, so it runs on the UI thread.
 bool ToolNeedsUiThread(const std::string& name);
 ToolOutcome RunToolOnUi(AppState& s, const std::string& name, const json::Value& args);
-// list_folder touches only its arguments; run it on a worker thread.
-ToolOutcome RunToolOnWorker(const std::string& name, const json::Value& args,
+// Everything else runs on a worker thread; the file-changing tools below
+// hand their UI work (confirmation cards, navigation) to the window through
+// the broker's UI message, the same way MCP clients do.
+ToolOutcome RunToolOnWorker(AppState& s, const std::string& name, const json::Value& args,
                             const std::atomic<bool>& cancelled);
+
+// The file-changing and window tools the MCP broker already runs
+// (ai_broker.cpp): reveal, open_tab, list_tabs, get_settings, set_setting,
+// copy_files, move_files, create_folder, undo_last. The in-app assistant uses
+// the same implementations, with its own name on the confirmation cards.
+ToolOutcome RunToolAction(AppState& s, const std::string& name, const json::Value& args);
 
 } // namespace app::ai
 } // namespace luling

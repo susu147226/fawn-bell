@@ -754,25 +754,44 @@ void StartNextTool(AppState& s) {
     }
 
     std::wstring arg;
-    if (call.name == "list_folder") {
-        // Without a path the open folder is the one meant.
-        if (!args.find("path")) {
-            app::Tab* tab = ActiveTab(s);
-            if (tab && !tab->current_path.empty()) args.set("path", json::Utf8(tab->current_path));
+    const bool folder_tool = call.name == "list_folder" || call.name == "find_files" ||
+                             call.name == "search_content";
+    if (folder_tool) {
+        // Without a folder the open one is meant.
+        if (call.name != "list_folder" && !args.find("folder")) {
+            if (app::Tab* tab = ActiveTab(s); tab && !tab->current_path.empty())
+                args.set("folder", json::Utf8(tab->current_path));
         }
-        arg = json::Wide(args.get_string("path"));
-        if (const size_t cut = arg.find_last_of(L"\\/"); cut != std::wstring::npos && cut + 1 < arg.size())
-            arg = arg.substr(cut + 1);
+        if (call.name == "list_folder") {
+            if (!args.find("path")) {
+                app::Tab* tab = ActiveTab(s);
+                if (tab && !tab->current_path.empty()) args.set("path", json::Utf8(tab->current_path));
+            }
+            arg = json::Wide(args.get_string("path"));
+            if (const size_t cut = arg.find_last_of(L"\\/"); cut != std::wstring::npos && cut + 1 < arg.size())
+                arg = arg.substr(cut + 1);
+        } else if (call.name == "find_files") {
+            arg = json::Wide(args.get_string("pattern"));
+        } else {
+            arg = json::Wide(args.get_string("query"));
+        }
+    }
+    if (call.name == "read_file") {
+        std::wstring leaf = json::Wide(args.get_string("path"));
+        if (const size_t cut = leaf.find_last_of(L"\\/"); cut != std::wstring::npos && cut + 1 < leaf.size())
+            leaf = leaf.substr(cut + 1);
+        arg = std::move(leaf);
     }
     AddStep(s, a, call.name == "list_folder" ? ui::AiIcon::Rows : ui::AiIcon::Search, title, arg,
             Text(L"正在读取…"));
     SetChip(s, ui::StatusAiState::Busy, L"读取中");
 
     const std::string name = call.name;
+    AppState* const state = &s;
     a.job = job;
     ArmPump(s, true);
-    std::thread([job, name, args] {
-        job->out = app::ai::RunToolOnWorker(name, args, job->cancelled);
+    std::thread([job, name, args, state] {
+        job->out = app::ai::RunToolOnWorker(*state, name, args, job->cancelled);
         job->done.store(true);
     }).detach();
     Redraw(s);

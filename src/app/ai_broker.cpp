@@ -779,9 +779,16 @@ ToolOutcome Execute(AppState* s, const std::wstring& client, const std::string& 
         call.args = args;
         return CallUi(s, call);
     }
-    if (tool == "list_folder") {
+    if (tool == "list_folder" || tool == "find_files" || tool == "search_content" ||
+        tool == "read_file") {
+        if (!s) {
+            ToolOutcome out;
+            out.code = "no_window";
+            out.message = "Luling has no window open.";
+            return out;
+        }
         std::atomic<bool> cancelled{false};
-        return app::ai::RunToolOnWorker(tool, args, cancelled);
+        return app::ai::RunToolOnWorker(*s, tool, args, cancelled);
     }
     if (tool == "reveal" || tool == "open_tab") return RunNavigate(s, tool, args);
     if (tool == "list_tabs") return RunListTabs(s);
@@ -938,6 +945,28 @@ void ServeLoop() {
 }
 
 } // namespace
+
+namespace app::ai {
+
+// The in-app assistant's name on the broker's confirmation cards and undo
+// bookkeeping; its actions are listed under it in the activity log too.
+ToolOutcome RunToolAction(AppState& s, const std::string& name, const json::Value& args) {
+    const std::wstring client = L"鹿铃助手";
+    if (name == "reveal" || name == "open_tab") return RunNavigate(&s, name, args);
+    if (name == "list_tabs") return RunListTabs(&s);
+    if (name == "get_settings") return RunGetSettings(&s);
+    if (name == "set_setting") return RunSetSetting(&s, client, args);
+    if (name == "copy_files") return RunTransfer(&s, client, args, false);
+    if (name == "move_files") return RunTransfer(&s, client, args, true);
+    if (name == "create_folder") return RunCreateFolder(&s, client, args);
+    if (name == "undo_last") return RunUndo(&s, client);
+    ToolOutcome out;
+    out.code = "unknown_tool";
+    out.message = "This version does not have that tool.";
+    return out;
+}
+
+} // namespace app::ai
 
 LRESULT AiBrokerHandleUiCall(AppState& s, app::ai::BrokerUiCall* call) {
     if (!call) return 0;
