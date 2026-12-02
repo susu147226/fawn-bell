@@ -27,6 +27,11 @@ inline const wchar_t* GroupsSection() { return L"AI 应用可以做的事"; }
 inline const wchar_t* GroupsFoot() {
     return L"关闭的分组，AI 应用无法使用；删除与移动始终要在鹿铃里由你确认。";
 }
+inline const wchar_t* ServersSection() { return L"外部 MCP 服务器"; }
+inline const wchar_t* ServersEmpty() { return L"还没有外部 MCP 服务器。"; }
+inline const wchar_t* ServersOpen() { return L"打开配置"; }
+inline const wchar_t* ServerRemove() { return L"移除"; }
+inline std::wstring ServerDetail(const AiServerRowView& r) { return r.detail; }
 inline const wchar_t* GroupTag(AiGroupTag tag) {
     switch (tag) {
     case AiGroupTag::DefaultOn: return L"默认打开";
@@ -120,6 +125,31 @@ inline float LayoutSettingsAi(SettingsLayout& l, const WindowViewModel& vm, floa
         y = o.groups_foot.bottom;
     }
 
+    o.servers_section = section();
+    {
+        const float w = button_w(ai_text::ServersOpen());
+        o.servers_open = D2D1::RectF(right - w, o.servers_section.top - 6.0f * s, right,
+                                     o.servers_section.top + 26.0f * s);
+    }
+    const float servers_top = y;
+    if (v->servers.empty()) {
+        o.servers_empty =
+            D2D1::RectF(left, y, right,
+                        y + caption_h(ai_text::ServersEmpty(), right - left - 32.0f * s) + 28.0f * s);
+        y = o.servers_empty.bottom;
+    }
+    {
+        const float remove_w = button_w(ai_text::ServerRemove());
+        for (size_t i = 0; i < v->servers.size() && i < static_cast<size_t>(kAiRowLimit); ++i) {
+            const auto r = D2D1::RectF(left, y, right, y + 56.0f * s);
+            y = r.bottom;
+            o.servers.push_back(r);
+            o.server_toggles.push_back(centered(r, inner_right, 42.0f * s));
+            o.server_removes.push_back(centered(r, o.server_toggles.back().left - 8.0f * s, remove_w));
+        }
+    }
+    o.servers_card = D2D1::RectF(left, servers_top, right, y);
+
     o.apps_section = section();
     const float apps_top = y;
     if (v->clients.empty()) {
@@ -203,6 +233,11 @@ inline int HitTestSettingsAi(const SettingsLayout& l, const WindowViewModel& vm,
     if (in(o.enable_row)) return kAiToggle;
     for (size_t i = 0; i < o.groups.size() && i < v->groups.size(); ++i)
         if (!v->groups[i].locked && in(o.groups[i])) return kAiGroupBase + static_cast<int>(i);
+    if (in(o.servers_open)) return kAiServerOpenConfig;
+    for (size_t i = 0; i < o.servers.size(); ++i) {
+        if (in(o.server_toggles[i])) return kAiServerToggleBase + static_cast<int>(i);
+        if (in(o.server_removes[i])) return kAiServerRemoveBase + static_cast<int>(i);
+    }
     if (in(o.open_log)) return kAiOpenLog;
     if (in(o.uninstall)) return kAiUninstall;
     for (size_t i = 0; i < o.clients.size(); ++i) {

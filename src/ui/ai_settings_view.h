@@ -22,6 +22,9 @@ enum AiHit : int {
     kAiClientForgetBase = 300,
     kAiRuleRemoveBase = 400,
     kAiGroupBase = 500,
+    kAiServerToggleBase = 600,
+    kAiServerRemoveBase = 700,
+    kAiServerOpenConfig = 800,
     kAiRowLimit = 99,
 };
 
@@ -62,6 +65,13 @@ struct AiGroupRowView {
     bool locked = false;
 };
 
+// An external MCP server the assistant may use (mcp_servers in ai.json).
+struct AiServerRowView {
+    std::wstring name;
+    std::wstring detail;   // "stdio · codex" / "http · example.com"
+    bool on = false;
+};
+
 struct AiPageView {
     bool enabled = false;
     bool listening = false;
@@ -72,6 +82,7 @@ struct AiPageView {
     std::vector<AiClientRowView> clients;
     std::vector<AiRuleRowView> rules;
     std::vector<AiGroupRowView> groups;
+    std::vector<AiServerRowView> servers;
     std::vector<AiCallRowView> calls;
     size_t more_calls = 0;
 };
@@ -86,6 +97,8 @@ struct AiPageLayout {
     D2D1_RECT_F main_card{}, enable_row{}, toggle{}, setup_row{}, copy{}, broken{};
     D2D1_RECT_F groups_section{}, groups_card{}, groups_foot{};
     std::vector<D2D1_RECT_F> groups, group_toggles;
+    D2D1_RECT_F servers_section{}, servers_card{}, servers_empty{}, servers_open{};
+    std::vector<D2D1_RECT_F> servers, server_toggles, server_removes;
     D2D1_RECT_F apps_section{}, apps_card{}, apps_empty{};
     std::vector<AiClientRowLayout> clients;
     D2D1_RECT_F rules_section{}, rules_card{}, rules_empty{};
