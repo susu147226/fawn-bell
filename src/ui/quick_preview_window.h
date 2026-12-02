@@ -47,6 +47,10 @@ public:
     void OnExtraPackInstalled();
     void Close();
     bool visible() const noexcept;
+    // Immersive picture viewer: dark backdrop, filmstrip, edge arrows and a
+    // counter; the classic chrome is hidden. Persisted by the caller.
+    void SetImmersive(bool on) noexcept { immersive_ = on; }
+    bool immersive() const noexcept { return immersive_; }
     HWND hwnd() const noexcept { return hwnd_; }
     const QuickPreviewItem& item() const noexcept { return item_; }
     bool TakeCommand(UINT_PTR token, QuickPreviewCommand& command) { return commands_.Take(token, command); }
@@ -169,6 +173,13 @@ private:
                    ID2D1SolidColorBrush* text_brush, ID2D1SolidColorBrush* secondary_brush);
 
     D2D1_RECT_F ContentRect() const;
+    bool ImmersiveActive() const noexcept;
+    void DrawImmersiveChrome(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* text_brush);
+    // -2 previous arrow, -1 none, -3 next arrow, >= 0 filmstrip index.
+    int ImmersiveHitTest(POINT client) const noexcept;
+    bool immersive_ = true;
+    D2D1_RECT_F immersive_prev_{}, immersive_next_{};
+    std::vector<D2D1_RECT_F> immersive_tiles_;
     D2D1_RECT_F FindBarRect() const;
     D2D1_RECT_F FindFieldRect() const;
     D2D1_RECT_F FindEditCell() const;

@@ -21,6 +21,9 @@ public:
         std::function<void()> close_window;
         // Moves the tab at this index into a window of its own.
         std::function<void(int)> move_tab_to_new_window;
+        // The tabs a close action takes away: Ctrl+Shift+T brings them back
+        // together (reopen_closed.h).
+        std::function<void(const std::vector<size_t>&)> closing_tabs;
     };
 
     explicit TabController(Callbacks callbacks = {}) : callbacks_(std::move(callbacks)) {}

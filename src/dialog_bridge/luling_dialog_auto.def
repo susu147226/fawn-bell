@@ -1,0 +1,4 @@
+LIBRARY LulingDialogAuto64
+EXPORTS
+    DllGetClassObject
+    DllCanUnloadNow

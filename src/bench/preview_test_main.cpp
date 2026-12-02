@@ -427,11 +427,13 @@ static int RunProbe(const std::wstring& file, uint32_t pixels, const wchar_t* bm
     if (!host.Start()) { std::printf("host start failed\n"); return 2; }
     Result result;
     const ULONGLONG start = GetTickCount64();
+    const bool details_probe = GetEnvironmentVariableW(L"LULING_PROBE_DETAILS", nullptr, 0) > 0;
     const bool received = host.Request(file, result, MAXDWORD, pixels, ipc::PreviewRequestKind::Content,
-                                       ipc::kPreviewRequestFlagGrid);
-    std::printf("host received=%d ms=%llu kind=%d status=%d size=%ux%u error=%s\n", received ? 1 : 0,
+                                       details_probe ? 0u : ipc::kPreviewRequestFlagGrid);
+    std::printf("host received=%d ms=%llu kind=%d status=%d size=%ux%u frames=%u delay=%u error=%s\n", received ? 1 : 0,
                 GetTickCount64() - start, static_cast<int>(result.response.kind), result.response.status,
-                result.response.width, result.response.height, utf8(result.error).c_str());
+                result.response.width, result.response.height, result.response.frame_count,
+                result.response.frame_delay_ms, utf8(result.error).c_str());
     if (bmp_path && !result.pixels.empty()) {
         const uint32_t w = result.response.width, h = result.response.height;
         std::vector<unsigned char> out(54, 0);

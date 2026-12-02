@@ -420,6 +420,60 @@ inline float LayoutSettingsStartupIntegration(SettingsLayout& l, const WindowVie
         y += 6 * scale;
     l.shell_tags_row = row(64);
     l.integration_card = D2D1::RectF(left, integration_top, right, y);
+
+    y += 24 * scale; l.section[2] = row(28);
+    const float dialog_top = y;
+    l.dialog_auto_row = row(76);
+    {
+        const auto badge = MakeDialogAutoBadge(vm);
+        const float badge_w = painter ? painter->MeasureBadgeWidth(badge.text) : 96 * scale;
+        const float switch_left = right - 60 * scale;
+        float text_right = switch_left - 24 * scale - badge_w;
+        const bool stacked = text_right - (left + 54 * scale) < 220 * scale;
+        if (stacked) text_right = switch_left - 12 * scale;
+        const float desc_h = caption_height(l10n::Get(l10n::StringId::DialogAutoMasterDesc),
+                                            text_right - left - 54 * scale);
+        l.dialog_auto_text_right = text_right;
+        const float top = l.dialog_auto_row.top;
+        l.dialog_auto_badge = stacked
+            ? D2D1::RectF(left + 54 * scale, top + 35 * scale + desc_h + 6 * scale,
+                          left + 54 * scale + badge_w, top + 35 * scale + desc_h + 28 * scale)
+            : D2D1::RectF(text_right + 12 * scale, top + 21 * scale,
+                          text_right + 12 * scale + badge_w, top + 43 * scale);
+    }
+    if (DialogAutoHasProblem(vm) && !vm.settings_dialog_auto_summary.empty()) {
+        const float bar_left = left + 16 * scale, bar_right = right - 16 * scale;
+        const float msg_h = caption_height(vm.settings_dialog_auto_summary, bar_right - bar_left - 60 * scale);
+        const float retry_w = !vm.settings_dialog_auto_can_retry ? 0.0f
+            : painter ? painter->MeasureButtonWidth(l10n::Get(l10n::StringId::IntegrationRetry)) : 96 * scale;
+        const float restore_w = !vm.settings_dialog_auto_can_restore ? 0.0f
+            : painter ? painter->MeasureButtonWidth(l10n::Get(l10n::StringId::IntegrationRestore)) : 200 * scale;
+        const float button_left = bar_left + 52 * scale, button_right = bar_right - 12 * scale;
+        const bool stack = retry_w > 0 && restore_w > 0 &&
+            button_left + retry_w + 8 * scale + restore_w > button_right;
+        const float buttons_h = (retry_w > 0 || restore_w > 0) ? (stack ? 72 * scale : 32 * scale) : 0.0f;
+        y += 4 * scale;
+        l.dialog_auto_bar = D2D1::RectF(bar_left, y, bar_right,
+            y + 32 * scale + msg_h + (buttons_h > 0 ? 10 * scale + buttons_h : 0.0f) + 12 * scale);
+        y = l.dialog_auto_bar.bottom + 12 * scale;
+        const float button_top = l.dialog_auto_bar.top + 32 * scale + msg_h + 10 * scale;
+        if (retry_w > 0)
+            l.dialog_auto_retry = D2D1::RectF(button_left, button_top,
+                (std::min)(button_left + retry_w, button_right), button_top + 32 * scale);
+        if (restore_w > 0) {
+            const float x = retry_w > 0 && !stack ? l.dialog_auto_retry.right + 8 * scale : button_left;
+            const float top = retry_w > 0 && stack ? button_top + 40 * scale : button_top;
+            l.dialog_auto_restore = D2D1::RectF(x, top, (std::min)(x + restore_w, button_right),
+                                               top + 32 * scale);
+        }
+    }
+    {
+        const auto dialog_hint = l10n::Get(l10n::StringId::DialogAutoHint);
+        l.dialog_auto_hint = row(
+            (4 * scale + caption_height(dialog_hint, item_text_right - (left + 78 * scale)) + 14 * scale) / scale);
+    }
+    l.dialog_auto_card = D2D1::RectF(left, dialog_top, right, y);
+
     y += 12 * scale; l.footer = row(28); y += 16 * scale;
     return y;
 }

@@ -9,6 +9,8 @@
 
 namespace luling::ui {
 
+struct FfmpegFrame;
+
 enum class WindowEffect {
     None = 0,
     Acrylic,
@@ -65,6 +67,17 @@ public:
     // blur_px > 0 paints a Gaussian-blurred cover baked once per path/size/radius.
     bool DrawSourceCover(ID2D1DeviceContext* dc, const D2D1_RECT_F& dest,
                          const std::wstring& path, float blur_px = 0.0f);
+    // Animated wallpapers (GIF/APNG): true while the current image has frames.
+    // The window keeps repainting at the UI timer while this is true.
+    bool AnimatedWallpaper() const noexcept { return animated_; }
+    // Advances the frame clock; true when the window should repaint again.
+    bool PumpWallpaperAnimation();
+    // Video wallpaper (FFmpeg pack): the app hands the latest decoded frame
+    // and the background path it belongs to; DrawSourceCover paints it as the
+    // cover only while that path is the requested background.
+    void SetVideoFrame(std::shared_ptr<const FfmpegFrame> frame, std::wstring path);
+    void ClearVideoFrame();
+    bool HasVideoFrame() const noexcept { return video_frame_ != nullptr; }
 
     // Paints the sampled material. Returns false when there is nothing to sample
     // (no path, None, high contrast, or decode failure) so the caller can use DWM.
@@ -79,6 +92,27 @@ public:
 
 private:
     struct DecodeWorker;
+
+    struct WallpaperFrame {
+        std::vector<uint8_t> pixels;
+        UINT width = 0;
+        UINT height = 0;
+        UINT stride = 0;
+        ComPtr<ID2D1Bitmap1> bitmap;
+        ID2D1DeviceContext* dc = nullptr;
+    };
+    bool animated_ = false;
+    std::wstring animation_path_;
+    std::vector<WallpaperFrame> animation_frames_;
+    std::vector<uint32_t> animation_delays_ms_;
+    size_t animation_index_ = 0;
+    ULONGLONG animation_next_ = 0;
+    ULONGLONG animation_repaint_ = 0;
+    std::shared_ptr<const FfmpegFrame> video_frame_;
+    std::wstring video_path_;
+    ComPtr<ID2D1Bitmap1> video_bitmap_;
+    ID2D1DeviceContext* video_dc_ = nullptr;
+    bool video_dirty_ = true;
 
     struct Recipe {
         float blur_std = 80.0f;

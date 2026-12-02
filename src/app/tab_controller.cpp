@@ -187,6 +187,12 @@ void TabController::ShowGroupMenu(WindowTabs& tabs, int group_id, POINT screen_p
         RemoveGroup(tabs, id);
     } else if (command == CmdTabGroupClose) {
         WillChangeLayout();
+        std::vector<size_t> closing;
+        for (int i = static_cast<int>(tabs.items.size()) - 1; i >= 0; --i) {
+            if (tabs.items[static_cast<size_t>(i)]->tab_group == id)
+                closing.push_back(static_cast<size_t>(i));
+        }
+        if (callbacks_.closing_tabs) callbacks_.closing_tabs(closing);
         for (int i = static_cast<int>(tabs.items.size()) - 1; i >= 0; --i) {
             if (tabs.items[static_cast<size_t>(i)]->tab_group == id) {
                 tabs.CloseTab(static_cast<size_t>(i));
@@ -219,6 +225,11 @@ void TabController::PruneEmptyGroups(WindowTabs& tabs) const {
 
 void TabController::CloseTabs(WindowTabs& tabs, int first, int last, int except) const {
     WillChangeLayout();
+    std::vector<size_t> closing;
+    for (int i = last; i >= first; --i)
+        if (i != except && i >= 0 && static_cast<size_t>(i) < tabs.items.size())
+            closing.push_back(static_cast<size_t>(i));
+    if (callbacks_.closing_tabs) callbacks_.closing_tabs(closing);
     for (int i = last; i >= first; --i) {
         if (i != except) tabs.CloseTab(static_cast<size_t>(i));
     }

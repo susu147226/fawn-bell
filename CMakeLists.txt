@@ -260,6 +260,17 @@ target_link_libraries(luling_duplicate_scan_test PRIVATE ole32)
 add_executable(luling_drag_drop_test src/bench/drag_drop_test_main.cpp src/fs/fs_enum.cpp)
 target_link_libraries(luling_drag_drop_test PRIVATE ole32 shell32 uuid user32 netapi32 mpr luling_localization)
 
+# AI 助手的只读文件与扩展工具 (find_files / read_file / 比较 / 重复 / 压缩包 …).
+add_executable(luling_ai_tools_test
+    src/bench/ai_tools_test_main.cpp
+    src/app/ai_tools_read.cpp
+    src/app/ai_tools_extra.cpp
+    src/app/ai_tools_cleanup.cpp
+    src/app/ai_web_search.cpp
+    src/fs/fs_enum.cpp
+    src/common/json_value.cpp)
+target_link_libraries(luling_ai_tools_test PRIVATE ole32 shell32 uuid user32 netapi32 mpr winhttp ws2_32 luling_localization)
+
 add_executable(luling_drop_staging_test src/bench/drop_staging_test.cpp src/app/drop_staging.cpp)
 add_executable(luling_drop_staging_failure_test src/bench/drop_staging_failure_test.cpp)
 
@@ -366,6 +377,35 @@ target_link_libraries(luling_file_picker_model_test PRIVATE shell32 ole32 uuid l
 # The loader enumerates with the main window's fs::EnumerateDirectory.
 target_link_libraries(luling_file_picker_model_test PRIVATE luling_fs_watch)
 
+# Picker wire protocol: header, golden bytes, truncation and semantic checks.
+add_executable(luling_picker_protocol_test
+    src/bench/picker_protocol_test.cpp
+    src/ipc/picker_protocol.cpp)
+# Picker request -> in-app picker spec mapping.
+add_executable(luling_picker_bridge_test
+    src/bench/picker_bridge_model_test.cpp
+    src/app/picker_bridge_model.cpp
+    src/ipc/picker_protocol.cpp)
+# Loads the takeover DLL directly and checks its native fallback.
+add_executable(luling_dialog_auto_probe src/bench/dialog_auto_probe_main.cpp)
+target_link_libraries(luling_dialog_auto_probe PRIVATE ole32 shell32)
+# Activates CLSID_FileOpenDialog through normal COM for a live takeover check.
+add_executable(luling_dialog_auto_live src/bench/dialog_auto_live_main.cpp)
+target_link_libraries(luling_dialog_auto_live PRIVATE ole32 shell32)
+
+# In-process COM takeover of CLSID_FileOpenDialog. Loaded by other
+# applications, so it must stay a separate DLL with its own versioned path.
+add_library(luling_dialog_auto SHARED
+    src/dialog_bridge/auto_server.cpp
+    src/dialog_bridge/dialog_proxy.cpp
+    src/dialog_bridge/registration.cpp
+    src/ipc/picker_protocol.cpp
+    src/ipc/picker_transport.cpp
+    src/ipc/picker_client.cpp
+    src/dialog_bridge/luling_dialog_auto.def)
+set_target_properties(luling_dialog_auto PROPERTIES OUTPUT_NAME LulingDialogAuto64 PREFIX "")
+target_link_libraries(luling_dialog_auto PRIVATE ole32 oleaut32 shlwapi shell32 bcrypt advapi32)
+
 add_executable(luling_dialogs_test
     src/bench/dialogs_test.cpp
     src/bench/localization_test.rc
@@ -465,8 +505,33 @@ if(NOT LULING_WITH_SELFTEST)
     list(FILTER LULING_APP_SOURCES EXCLUDE REGEX "index_(engine|engine_pinyin|visibility|mft|paths|delta|folder_sizes)\\.cpp$")
 endif()
 list(APPEND LULING_APP_SOURCES src/index/network_agent_client.cpp)
+
+# libwebp: animated WebP wallpapers need the decoder + demuxer (the Windows
+# codecs decode only the first frame). Tools and muxer stay out of the build.
+set(WEBP_BUILD_ANIM_UTILS OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_CWEBP OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_DWEBP OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_GIF2WEBP OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_IMG2WEBP OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_VWEBP OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_WEBPINFO OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_LIBWEBPMUX OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_WEBPMUX OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_EXTRAS OFF CACHE BOOL "" FORCE)
+set(_luling_skip_install ${CMAKE_SKIP_INSTALL_RULES})
+set(CMAKE_SKIP_INSTALL_RULES TRUE)
+add_subdirectory(third_party/libwebp EXCLUDE_FROM_ALL)
+set(CMAKE_SKIP_INSTALL_RULES ${_luling_skip_install})
+get_property(_webp_targets DIRECTORY third_party/libwebp PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_webp_target ${_webp_targets})
+    # Third-party C sources: warnings are not ours to fix, and /WX must not
+    # turn the library's conversion notes into build failures.
+    target_compile_options(${_webp_target} PRIVATE /W0 /WX-)
+endforeach()
+
 if(LULING_APP_SOURCES)
     add_executable(luling WIN32 ${LULING_APP_SOURCES})
+    target_sources(luling PRIVATE src/dialog_bridge/registration.cpp)
     if(LULING_WITH_SELFTEST)
         target_compile_definitions(luling PRIVATE LULING_WITH_SELFTEST=1)
         target_sources(luling PRIVATE src/bench/startup_rollback_test.cpp)
@@ -507,9 +572,9 @@ if(LULING_APP_SOURCES)
 # luling.map resolves --hang-watch stack RVAs (Release builds carry no PDB).
 target_link_options(luling PRIVATE /MAP)
     target_link_libraries(luling PRIVATE
-        d3d11 d2d1 dwrite dxgi dcomp dwmapi shcore ole32 shell32 uuid comctl32 advapi32 shlwapi version windowscodecs gdi32 netapi32 mpr bcrypt luling_crash_reporter)
+        d3d11 d2d1 dwrite dxgi dcomp dwmapi shcore ole32 shell32 uuid comctl32 advapi32 shlwapi version windowscodecs gdi32 netapi32 mpr bcrypt luling_crash_reporter webp webpdemux)
     target_link_libraries(luling PRIVATE propsys oleaut32)  # shell_window_registry.cpp
-    target_link_libraries(luling PRIVATE winhttp crypt32 secur32)
+    target_link_libraries(luling PRIVATE winhttp crypt32 secur32 ws2_32)  # ai_web_search.cpp
     target_link_libraries(luling PRIVATE credui)  # network_credentials.cpp: the share sign-in dialog
     target_link_libraries(luling PRIVATE luling_localization luling_text)
     luling_enable_lumatext(luling)
@@ -858,7 +923,7 @@ target_compile_definitions(luling_material_test PRIVATE
     LULING_WINDOW_MATERIAL_TESTING=1)
 target_link_libraries(luling_material_test PRIVATE
     d3d11 d2d1 dwrite dxgi dcomp dwmapi shcore ole32 windowscodecs user32 gdi32
-    comctl32 luling_localization)
+    comctl32 luling_localization webp webpdemux)
 luling_enable_lumatext(luling_material_test)
 
 add_executable(luling_search_history_test
@@ -870,6 +935,9 @@ add_executable(luling_app_controllers_test
     src/app/shell_verbs.cpp
     src/bench/localization_test.rc
     src/app/settings_controller.cpp
+    src/app/dialog_auto_apply.cpp
+    src/app/dialog_auto_mode.cpp
+    src/dialog_bridge/registration.cpp
     src/app/pack_installer.cpp
     src/app/update_installer.cpp
     src/app/update_transport.cpp
@@ -1581,6 +1649,16 @@ add_executable(luling_shell_window_registry_retry_test src/bench/shell_window_re
     src/app/shell_window_registry.cpp)
 target_compile_definitions(luling_shell_window_registry_retry_test PRIVATE LULING_SHELL_WINDOW_REGISTRY_TEST=1)
 target_link_libraries(luling_shell_window_registry_retry_test PRIVATE ole32 oleaut32 shell32 shlwapi propsys uuid user32)
+
+# Live Explorer takeover smoke test: veil, observation and handoff of a real
+# explorer.exe /select window (no user files; the window is closed again).
+add_executable(luling_explorer_takeover_test
+    src/bench/explorer_takeover_test_main.cpp
+    src/app/explorer_window_takeover.cpp
+    src/app/explorer_window_veil.cpp
+    src/app/shell_window_plan.cpp
+    src/app/shell_window_registry.cpp)
+target_link_libraries(luling_explorer_takeover_test PRIVATE ole32 oleaut32 shell32 shlwapi propsys uuid user32 dwmapi)
 target_link_libraries(luling_shell_tag_registry_test PRIVATE advapi32 shell32 shlwapi)
 add_executable(luling_shell_tag_actions_test src/bench/shell_tag_actions_test.cpp
     src/app/places.cpp src/app/tag_ads_sync.cpp src/fs/fs_enum.cpp src/ui/view_layout.cpp)

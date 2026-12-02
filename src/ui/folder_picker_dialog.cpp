@@ -225,7 +225,8 @@ class FolderPickerWindow {
 public:
     bool Show(HWND owner, const FolderPickerSpec& spec, bool dark, D2D1_COLOR_F accent,
               FilePickerResult& out) {
-        owner_ = owner;
+        owner_ = spec.own_owner ? owner : nullptr;
+        placement_ = spec.placement_owner ? spec.placement_owner : owner_;
         dark_ = dark;
         accent_ = accent;
         spec_ = spec;
@@ -238,9 +239,17 @@ public:
         options_.show_hidden = spec.show_hidden;
         if (options_.filters.empty() && mode_ != PickerMode::Folder) {
             if (mode_ == PickerMode::Image) {
-                options_.filters = {{l10n::Pick(L"支持的图片", L"Supported images"), L"*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif"},
+                // The same mode picks the window wallpaper, which also accepts
+                // animated pictures and videos.
+                options_.filters = {
+                    {l10n::Pick(L"支持的背景 (*.jpg; *.png; *.gif; *.webp; *.apng; *.mp4; *.mkv; *.mov)",
+                                L"Supported backgrounds (*.jpg; *.png; *.gif; *.webp; *.apng; *.mp4; *.mkv; *.mov)"),
+                     L"*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif;*.gif;*.apng;*.mp4;*.m4v;*.mkv;*.mov;*.avi;*.wmv;*.webm;*.flv;*.mpg;*.mpeg;*.ts;*.mts;*.3gp;*.ogv;*.rmvb"},
                     {L"JPEG (*.jpg; *.jpeg; *.jfif)", L"*.jpg;*.jpeg;*.jfif"}, {L"PNG (*.png)", L"*.png"},
-                    {L"WebP (*.webp)", L"*.webp"}, {L"BMP (*.bmp)", L"*.bmp"}};
+                    {L"WebP (*.webp)", L"*.webp"}, {L"BMP (*.bmp)", L"*.bmp"},
+                    {l10n::Pick(L"GIF (*.gif)", L"GIF (*.gif)"), L"*.gif"},
+                    {l10n::Pick(L"视频 (*.mp4; *.mkv; *.mov; *.webm)", L"Videos (*.mp4; *.mkv; *.mov; *.webm)"),
+                     L"*.mp4;*.m4v;*.mkv;*.mov;*.avi;*.wmv;*.webm;*.flv;*.mpg;*.mpeg;*.ts;*.mts;*.3gp;*.ogv;*.rmvb"}};
             } else options_.filters = {{l10n::Pick(L"所有文件 (*.*)", L"All files (*.*)"), L"*.*"}};
         }
         options_.filter_index = options_.filters.empty() ? 0 : (std::min)(spec.filter_index, options_.filters.size() - 1);
@@ -276,7 +285,7 @@ public:
         std::wstring start = NormalizePickerInput(spec.initial_path);
         if (start.empty()) start = g_last_folder[mode_index_];
         if (start.empty()) start = fallback_;
-        scale_ = static_cast<float>(luling::compat::WindowDpi(owner ? owner : GetDesktopWindow()))
+        scale_ = static_cast<float>(luling::compat::WindowDpi(placement_ ? placement_ : GetDesktopWindow()))
                / 96.0f;
 
         WNDCLASSEXW wc{ sizeof(wc) };
@@ -295,7 +304,7 @@ public:
         if (!hwnd_) return false;
         // WM_CREATE read the DPI of the monitor the window landed on, which
         // can differ from the owner's guess above.
-        CenterOwnedWindow(hwnd_, owner_, static_cast<int>(kDefaultWidth * scale_),
+        CenterOwnedWindow(hwnd_, placement_, static_cast<int>(kDefaultWidth * scale_),
                           static_cast<int>(kDefaultHeight * scale_));
         loader_ = std::make_unique<PickerLoader>(hwnd_, kListingMessage, kValidationMessage);
         AddClipboardFormatListener(hwnd_);
@@ -2126,6 +2135,8 @@ private:
 
     HWND hwnd_ = nullptr;
     HWND owner_ = nullptr;
+    // Placement only: a remote caller's window, never touched.
+    HWND placement_ = nullptr;
     HWND path_edit_ = nullptr;
     HWND filename_edit_ = nullptr;
     HWND search_edit_ = nullptr;

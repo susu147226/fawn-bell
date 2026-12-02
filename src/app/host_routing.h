@@ -40,6 +40,7 @@ inline constexpr UINT kHostRoutedMessages[] = {
     WM_NET_PROBE,              // UNC probe scheduler (shared queue)
     WM_BITLOCKER_UNLOCK,       // unlock wait (the prompt stays owned by the waiting window)
     WM_EXPLORER_TAKEOVER,      // Explorer window takeover (opens in the most recent window)
+    WM_SHELL_SELECT,           // IShellWindows "select item" (the pane may be in another window)
     WM_SHELLCTX_ITEMS,         // shell context menu rows (the menu is open in the active window)
     WM_NETWORK_LIVE_SEARCH,    // a tab's live network walk (the tab may have moved)
     TrayController::kCallbackMessage,  // notification icon (owned by the host)

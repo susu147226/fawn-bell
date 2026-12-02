@@ -9,6 +9,10 @@ public:
     bool HandleMessage(HWND owner, UINT message, WPARAM wparam, LPARAM lparam);
     void Draw(Compositor& compositor, const Theme& theme, float scale, bool high_contrast);
     bool IsVisible() const noexcept { return visible_; }
+    // The action clicking the card posts (0: none). A later same-action toast
+    // supersedes an earlier one, so the older one is dismissed first.
+    UINT ActionMessage() const noexcept { return visible_ ? action_message_ : 0; }
+    void DismissNow(HWND owner) { if (visible_) Dismiss(owner); }
     D2D1_RECT_F Bounds() const noexcept { return card_; }
 private:
     void Dismiss(HWND owner);

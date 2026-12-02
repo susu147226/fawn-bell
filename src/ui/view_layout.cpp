@@ -71,12 +71,72 @@ D2D1_RECT_F DetailsContentRect(D2D1_RECT_F bounds, float scale) noexcept {
     return bounds;
 }
 
+int WallRows::RowOf(int view_index) const noexcept {
+    if (row_first.size() < 2 || view_index < 0 || view_index >= row_first.back()) return -1;
+    const auto it = std::upper_bound(row_first.begin(), row_first.end() - 1, view_index);
+    return static_cast<int>(it - row_first.begin()) - 1;
+}
+
+int WallRows::RowAtY(float y) const noexcept {
+    if (row_top.empty() || y < row_top.front()) return -1;
+    const auto it = std::upper_bound(row_top.begin(), row_top.end(), y);
+    return static_cast<int>(it - row_top.begin()) - 1;
+}
+
+WallRows BuildWallRows(const std::vector<float>& aspects, float width, float row_px, float scale,
+                       const std::atomic<uint64_t>* generation, uint64_t expected) {
+    WallRows out;
+    const size_t n = aspects.size();
+    out.x.resize(n);
+    out.w.resize(n);
+    const float pad = 12.0f * scale;
+    const float gap = 8.0f * scale;
+    const float avail = std::max(1.0f, width - 2.0f * pad);
+    const float h0 = std::max(1.0f, row_px);
+    float y = 0.0f;
+    size_t first = 0;
+    float sum = 0.0f;
+    auto aspect = [&](size_t i) {
+        // Unknown yet: 4:3. Panoramas and slivers are capped so no row turns
+        // into a thin strip or a lone column.
+        return aspects[i] > 0.0f ? std::clamp(aspects[i], 0.2f, 5.0f) : 4.0f / 3.0f;
+    };
+    auto flush = [&](size_t end, bool last) {
+        if (end <= first) return;
+        const float gaps = static_cast<float>(end - first - 1) * gap;
+        float h = std::max(1.0f, avail - gaps) / std::max(0.01f, sum);
+        if (last && h > h0 * 1.25f) h = h0;
+        float x = pad;
+        for (size_t i = first; i < end; ++i) {
+            out.x[i] = x;
+            out.w[i] = aspect(i) * h;
+            x += out.w[i] + gap;
+        }
+        out.row_first.push_back(static_cast<int>(first));
+        out.row_top.push_back(y);
+        out.row_h.push_back(h);
+        y += h + gap;
+        first = end;
+        sum = 0.0f;
+    };
+    for (size_t i = 0; i < n; ++i) {
+        if ((i & 255) == 0 && generation && generation->load() != expected) return {};
+        sum += aspect(i);
+        if (sum * h0 + static_cast<float>(i - first) * gap >= avail) flush(i + 1, false);
+    }
+    flush(n, true);
+    out.row_first.push_back(static_cast<int>(n));
+    out.content_height = out.row_top.empty() ? 0.0f : y - gap + 8.0f * scale;
+    return out;
+}
+
 ViewLayout::ViewLayout(ViewMode mode, D2D1_RECT_F viewport, size_t item_count,
                        float scroll_x, float scroll_y, float scale,
-                       float row_height_dip, const ListGroups* groups)
+                       float row_height_dip, const ListGroups* groups,
+                       const WallRows* wall)
     : mode_(mode), viewport_(viewport), count_(item_count),
       scroll_x_(std::max(0.0f, scroll_x)), scroll_y_(std::max(0.0f, scroll_y)),
-      scale_(std::max(0.5f, scale)) {
+      scale_(std::max(0.5f, scale)), groups_(groups), wall_(wall) {
     if (mode_ == ViewMode::Details) viewport_ = DetailsContentRect(viewport_, scale_);
     const float width = std::max(1.0f, viewport_.right - viewport_.left);
     const float height = std::max(1.0f, viewport_.bottom - viewport_.top);
@@ -126,6 +186,13 @@ ViewLayout::ViewLayout(ViewMode mode, D2D1_RECT_F viewport, size_t item_count,
         content_width_ = width;
         content_height_ = static_cast<float>(count_) * metrics_.cell_height;
         break;
+    }
+    if (wall_ && (mode_ == ViewMode::ExtraLargeIcons || mode_ == ViewMode::LargeIcons ||
+                  mode_ == ViewMode::MediumIcons)) {
+        content_width_ = width;
+        content_height_ = wall_->content_height;
+    } else {
+        wall_ = nullptr;
     }
     if (groups && !groups->empty() && count_ > 0 &&
         (mode_ == ViewMode::Details || mode_ == ViewMode::Content)) {
@@ -223,6 +290,14 @@ float ViewLayout::MaxScrollY() const noexcept {
 
 D2D1_RECT_F ViewLayout::ItemRect(int index) const noexcept {
     if (index < 0 || static_cast<size_t>(index) >= count_) return {};
+    if (wall_) {
+        const int row = wall_->RowOf(index);
+        if (row < 0) return {};
+        const float left = viewport_.left + wall_->x[static_cast<size_t>(index)] - scroll_x_;
+        const float top = viewport_.top + wall_->row_top[static_cast<size_t>(row)] - scroll_y_;
+        return D2D1_RECT_F{left, top, left + wall_->w[static_cast<size_t>(index)],
+                           top + wall_->row_h[static_cast<size_t>(row)]};
+    }
     if (groups_) {
         // Rows of a collapsed group get a zero-height rect under its header.
         const int g = GroupOfIndex(index);
@@ -248,6 +323,7 @@ D2D1_RECT_F ViewLayout::ItemRect(int index) const noexcept {
 }
 
 D2D1_RECT_F ViewLayout::IconRect(int index) const noexcept {
+    if (wall_) return ItemRect(index);
     const D2D1_RECT_F cell = ItemRect(index);
     const float icon = metrics_.icon_size;
     const float pad = 8.0f * scale_;
@@ -265,6 +341,7 @@ D2D1_RECT_F ViewLayout::IconRect(int index) const noexcept {
 }
 
 D2D1_RECT_F ViewLayout::NameRect(int index) const noexcept {
+    if (wall_) return {};
     D2D1_RECT_F cell = ItemRect(index);
     const float pad = 8.0f * scale_;
     const float icon = metrics_.icon_size;
@@ -287,6 +364,7 @@ D2D1_RECT_F ViewLayout::NameRect(int index) const noexcept {
 }
 
 D2D1_RECT_F ViewLayout::FolderSizeRect(int index) const noexcept {
+    if (wall_) return {};
     if (!ShowsFolderSize(mode_)) return {};
     const auto name = NameRect(index);
     const float top = name.top + 25.0f * scale_;
@@ -298,6 +376,18 @@ int ViewLayout::HitTest(float x, float y) const noexcept {
         return -1;
     const float local_x = x - viewport_.left + scroll_x_;
     const float local_y = y - viewport_.top + scroll_y_;
+    if (wall_) {
+        const int row = wall_->RowAtY(local_y);
+        if (row < 0 || static_cast<size_t>(row) >= wall_->RowCount()) return -1;
+        const int first = wall_->row_first[static_cast<size_t>(row)];
+        const int end = wall_->row_first[static_cast<size_t>(row) + 1];
+        for (int i = first; i < end; ++i) {
+            if (local_x >= wall_->x[static_cast<size_t>(i)] &&
+                local_x < wall_->x[static_cast<size_t>(i)] + wall_->w[static_cast<size_t>(i)])
+                return i;
+        }
+        return -1;
+    }
     if (groups_) {
         const int g = GroupAtY(local_y);
         const ListGroup& grp = (*groups_)[static_cast<size_t>(g)];
@@ -319,6 +409,16 @@ int ViewLayout::HitTest(float x, float y) const noexcept {
 
 std::pair<int, int> ViewLayout::VisibleRange() const noexcept {
     if (count_ == 0) return {-1, -1};
+    if (wall_) {
+        if (wall_->RowCount() == 0) return {-1, -1};
+        const int height = static_cast<int>(viewport_.bottom - viewport_.top);
+        const int first_row = std::max(0, wall_->RowAtY(scroll_y_));
+        const int last_row = std::min(static_cast<int>(wall_->RowCount()) - 1,
+                                      wall_->RowAtY(scroll_y_ + static_cast<float>(height)));
+        const int first = wall_->row_first[static_cast<size_t>(first_row)];
+        const int end = wall_->row_first[static_cast<size_t>(last_row) + 1];
+        return {first, std::min(end, static_cast<int>(count_)) - 1};
+    }
     if (groups_) {
         const float height = viewport_.bottom - viewport_.top;
         auto index_at = [&](float local_y, bool last) {
@@ -353,6 +453,33 @@ std::pair<int, int> ViewLayout::VisibleRange() const noexcept {
 int ViewLayout::MoveIndex(int current, int dx, int dy) const noexcept {
     if (count_ == 0) return -1;
     current = std::clamp(current, 0, static_cast<int>(count_) - 1);
+    if (wall_) {
+        const int row = wall_->RowOf(current);
+        if (row < 0) return current;
+        if (dx != 0) {
+            const int next = current + dx;
+            return next >= 0 && next < static_cast<int>(count_) && wall_->RowOf(next) == row
+                ? next : current;
+        }
+        if (dy == 0) return current;
+        const int target_row = std::clamp(row + dy, 0,
+            static_cast<int>(wall_->RowCount()) - 1);
+        const float center = wall_->x[static_cast<size_t>(current)] +
+                             wall_->w[static_cast<size_t>(current)] * 0.5f;
+        int best = wall_->row_first[static_cast<size_t>(target_row)];
+        float best_distance = 1.0e9f;
+        for (int i = wall_->row_first[static_cast<size_t>(target_row)];
+             i < wall_->row_first[static_cast<size_t>(target_row) + 1]; ++i) {
+            const float item_center = wall_->x[static_cast<size_t>(i)] +
+                                      wall_->w[static_cast<size_t>(i)] * 0.5f;
+            const float distance = std::abs(item_center - center);
+            if (distance < best_distance) {
+                best_distance = distance;
+                best = i;
+            }
+        }
+        return best;
+    }
     if (groups_) {
         if (visible_rows_ == 0) return current;
         const int ord = std::clamp(VisibleOrdinal(current) + dy + dx, 0, visible_rows_ - 1);
@@ -366,6 +493,15 @@ int ViewLayout::MoveIndex(int current, int dx, int dy) const noexcept {
 }
 
 int ViewLayout::PageDelta() const noexcept {
+    if (wall_) {
+        const int rows_per_page = std::max(1, static_cast<int>(
+            (viewport_.bottom - viewport_.top) / (160.0f * scale_)) - 1);
+        const int row = std::max(0, wall_->RowAtY(scroll_y_));
+        const int target = std::min(static_cast<int>(wall_->RowCount()) - 1,
+                                    row + rows_per_page);
+        return wall_->row_first[static_cast<size_t>(target)] -
+               wall_->row_first[static_cast<size_t>(row)];
+    }
     if (metrics_.column_major) return std::max(1, metrics_.rows_per_column);
     const float height = viewport_.bottom - viewport_.top;
     const int rows = std::max(1, static_cast<int>(height / metrics_.cell_height) - 1);

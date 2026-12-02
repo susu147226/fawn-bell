@@ -30,6 +30,13 @@ struct Workspace {
     std::vector<ui::ViewMode> pane_views;
     std::vector<std::pair<std::wstring, int>> frequent; // path, visit count
     bool expanded = true;                               // sidebar card shows its panes
+    // smartview.save: the folder's sorting, grouping, view and filter to restore.
+    int smart_sort_column = -1;     // -1: an ordinary workspace pin
+    int smart_sort_direction = 0;
+    int smart_group_by = -1;
+    int smart_view_mode = -1;
+    bool smart_wall = false;
+    std::wstring smart_filter;
 };
 
 struct ColorTag {

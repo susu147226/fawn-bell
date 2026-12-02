@@ -1198,7 +1198,8 @@ static DecodeStep RunImage(const DecodeRequest& q, DecodeResult& r) {
                DecodeWebpFrame(q.path, ipc::ClampPreviewPixelSize(q.request.pixel_size, true),
                                q.request.frame_index, r, frame_count, frame_delay, loop_count)) {
         made = true;
-    } else if (!q.offline && !q.grid && q.extension == L".png" &&
+    } else if (!q.offline && !q.grid &&
+               (q.extension == L".png" || q.extension == L".apng") &&
                DecodeApngFrame(q.path, ipc::ClampPreviewPixelSize(q.request.pixel_size, true),
                                q.request.frame_index, r, frame_count, frame_delay, loop_count)) {
         made = true;

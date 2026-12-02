@@ -66,6 +66,7 @@ enum MenuCmd : int {
     CmdTags,
     CmdTagBase = 70,        // +0..6  Ctrl+Shift+1..7
     CmdViewBase = 80,       // + ViewModeIndex (8 stable view choices)
+    CmdViewWall = 88,       // icon grid drawn as a photo wall
     CmdTabColorBase = 90,   // +0..7  tab-group color swatches
     CmdTabGroupNewTab = 98,
     CmdTabGroupUngroup,
@@ -247,6 +248,7 @@ struct BackgroundViewOptions {
     bool indexed_search = false;
     bool show_path = false;
     bool filesystem = true;
+    bool wall = false;        // icon grid shown as a photo wall
     int group_by = 0;        // app::GroupBy value
     bool can_group = false;  // real folders, Recent, search results, tag views
     bool group_virtual = false; // multi-folder view (search, tag, recycle): Location instead of Tag
@@ -283,7 +285,8 @@ std::vector<ui::FluentMenuItem> BuildSplitMenu(int current_preset);
 // can_apply_all: real folder, offer "apply view and sort to all folders".
 std::vector<ui::FluentMenuItem> BuildViewMenu(ui::ViewMode current_mode,
                                               bool details_panel = false,
-                                              bool can_apply_all = false);
+                                              bool can_apply_all = false,
+                                              bool wall = false);
 
 // Ctrl+K / address omnibar: verbs + index hits + recent folders at the end.
 struct OmnibarQuery {

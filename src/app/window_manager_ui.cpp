@@ -8,6 +8,7 @@
 #include "window_arrange.h"
 #include "window_factory.h"
 #include "window_merge.h"
+#include "window_overview_ui.h"
 #include "../common/localization.h"
 #include "../ui/fluent_menu.h"
 
@@ -220,7 +221,7 @@ void ShowWindowManagerMenu(AppState& s) {
     if (command == CmdWindowNew) {
         OpenNewWindow(s);
     } else if (command == CmdWindowOverview) {
-        ShowWindowOverview(s);
+        ToggleWindowOverview(s);
     } else if (command >= CmdWindowArrangeBase &&
                command < CmdWindowArrangeBase + static_cast<int>(WindowArrange::Count)) {
         const bool all_monitors = (GetKeyState(VK_SHIFT) & 0x8000) != 0;

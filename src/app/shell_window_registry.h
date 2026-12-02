@@ -21,7 +21,8 @@ struct IShellWindows;
 
 namespace luling::app {
 
-// Selftest builds: appends a line to LULING_TEST_SHELL_WINDOWS_LOG, if set.
+// Appends a line to LULING_TEST_SHELL_WINDOWS_LOG (selftest builds) or
+// LULING_TAKEOVER_TRACE (any build), when set.
 void TraceShellWindows(const wchar_t* format, ...);
 
 class ShellWindowRegistry {

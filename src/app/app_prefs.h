@@ -51,6 +51,9 @@ struct AppPrefs {
     // True once the user toggled the row above. Existing installs that never
     // touched it adopt the takeover together with folder integration.
     bool take_over_explorer_windows_set = false;
+    // Use Luling's picker inside other applications' open/save dialogs
+    // (CLSID_FileOpenDialog takeover; per-user HKCU registration).
+    bool dialog_takeover = false;
     bool shell_tag_menu = false;    // File Explorer "Luling tags" submenu (shell_tag_menu.cpp syncs HKCU)   // registry is the source of truth (not in app.json)
     bool verify_copies = false;
     bool show_status_performance = false;

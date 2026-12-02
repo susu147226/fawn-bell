@@ -44,7 +44,7 @@ inline constexpr std::wstring_view kText[] = {
 };
 
 inline constexpr std::wstring_view kImage[] = {
-    L".jpg", L".jpeg", L".png", L".gif", L".bmp", L".tif", L".tiff",
+    L".jpg", L".jpeg", L".png", L".apng", L".gif", L".bmp", L".tif", L".tiff",
     L".webp", L".heic", L".heif", L".hif", L".avif", L".ico", L".cur"
 };
 

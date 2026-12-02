@@ -110,6 +110,7 @@ enum {
     kTextCmdLineNumbers,
     kImageCmdRotate,
     kImageCmdInfo,
+    kImageCmdImmersive,
     kArchiveCmdCopyPath,
     kFileCmdBase = 100,  // + static_cast<int>(QuickPreviewAction)
 };
@@ -576,7 +577,7 @@ D2D1_RECT_F QuickPreviewWindow::FindEditCell() const {
 D2D1_RECT_F QuickPreviewWindow::ContentRect() const {
     const float width = static_cast<float>(compositor_.Width());
     const float height = static_cast<float>(compositor_.Height());
-    const float header = kTitleBarHeight * scale_;
+    const float header = ImmersiveActive() ? 0.0f : kTitleBarHeight * scale_;
     float right = width;
     if (image_info_ && native_kind_ == NativeKind::Bitmap) right -= InfoDrawerWidth();
     float bottom = height - PlaybackHeight();
@@ -585,8 +586,95 @@ D2D1_RECT_F QuickPreviewWindow::ContentRect() const {
 }
 
 bool QuickPreviewWindow::ShowsImageFooter() const noexcept {
+    if (ImmersiveActive()) return false;
     if (item_.attrs & FILE_ATTRIBUTE_DIRECTORY) return false;
     return IsImageItemPath(item_.path) || native_kind_ == NativeKind::Bitmap;
+}
+
+bool QuickPreviewWindow::ImmersiveActive() const noexcept {
+    if (!immersive_ || safe_mode_ || IsHighContrast()) return false;
+    if (item_.gallery.empty() || item_.gallery_index < 0) return false;
+    if (item_.attrs & FILE_ATTRIBUTE_DIRECTORY) return false;
+    return native_kind_ == NativeKind::Bitmap || IsImageItemPath(item_.path);
+}
+
+void QuickPreviewWindow::DrawImmersiveChrome(ID2D1DeviceContext* dc,
+                                             ID2D1SolidColorBrush* text_brush) {
+    (void)text_brush;
+    if (!ImmersiveActive()) return;
+    const float width = static_cast<float>(compositor_.Width());
+    const float height = static_cast<float>(compositor_.Height());
+    const float s = scale_;
+    ComPtr<ID2D1SolidColorBrush> panel;
+    dc->CreateSolidColorBrush(D2D1::ColorF(0x000000, 0.42f), &panel);
+    ComPtr<ID2D1SolidColorBrush> ink;
+    dc->CreateSolidColorBrush(D2D1::ColorF(0xFFFFFF), &ink);
+    const float radius = 22.0f * s;
+    immersive_prev_ = D2D1::RectF(16 * s, height * 0.5f - radius, 16 * s + radius * 2,
+                                  height * 0.5f + radius);
+    immersive_next_ = D2D1::RectF(width - 16 * s - radius * 2, height * 0.5f - radius,
+                                  width - 16 * s, height * 0.5f + radius);
+    auto arrow = [&](const D2D1_RECT_F& rect, const wchar_t* glyph, bool enabled) {
+        if (!enabled) return;
+        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F((rect.left + rect.right) * 0.5f,
+                                                    (rect.top + rect.bottom) * 0.5f),
+                                      radius, radius),
+                        panel.get());
+        dc->DrawTextW(glyph, 1, compositor_.IconFormat(), rect, ink.get(),
+                      D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    };
+    arrow(immersive_prev_, L"\xE76B", item_.gallery_index > 0);
+    arrow(immersive_next_, L"\xE76C",
+          item_.gallery_index + 1 < static_cast<int>(item_.gallery.size()));
+    const std::wstring counter = std::to_wstring(item_.gallery_index + 1) + L" / " +
+                                 std::to_wstring(item_.gallery.size());
+    if (IDWriteTextFormat* format = compositor_.SmallFormat()) {
+        const float counter_w = 88.0f * s;
+        dc->DrawTextW(counter.data(), static_cast<UINT32>(counter.size()), format,
+                      D2D1::RectF(width - counter_w - 16 * s, 12 * s, width - 16 * s, 34 * s),
+                      ink.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    }
+    // Filmstrip: one thumbnail per picture, the current one ringed.
+    const float tile = 56.0f * s;
+    const float gap = 8.0f * s;
+    const float strip_top = height - tile - 16 * s;
+    const size_t count = item_.gallery.size();
+    const float total_w = static_cast<float>(count) * tile +
+                          static_cast<float>(count ? count - 1 : 0) * gap;
+    float x = (width - total_w) * 0.5f;
+    immersive_tiles_.clear();
+    for (size_t i = 0; i < count; ++i, x += tile + gap) {
+        if (x + tile < 0 || x > width) {
+            immersive_tiles_.push_back({});
+            continue;
+        }
+        const D2D1_RECT_F dest = D2D1::RectF(x, strip_top, x + tile, strip_top + tile);
+        immersive_tiles_.push_back(dest);
+        D2D1_RECT_F artwork{};
+        thumbnails_.DrawGridThumbnail(dc, dest, item_.gallery[i], 0, 64, generation_, 0, 0,
+                                      1.0f, false, &artwork, nullptr);
+        if (static_cast<int>(i) == item_.gallery_index) {
+            dc->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(dest.left - 2 * s, dest.top - 2 * s,
+                                              dest.right + 2 * s, dest.bottom + 2 * s),
+                                  4 * s, 4 * s),
+                ink.get(), 2 * s);
+        }
+    }
+}
+
+int QuickPreviewWindow::ImmersiveHitTest(POINT client) const noexcept {
+    if (!ImmersiveActive()) return -1;
+    const float x = static_cast<float>(client.x);
+    const float y = static_cast<float>(client.y);
+    auto contains = [&](const D2D1_RECT_F& rect) {
+        return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+    };
+    if (contains(immersive_prev_)) return -2;
+    if (contains(immersive_next_)) return -3;
+    for (size_t i = 0; i < immersive_tiles_.size(); ++i)
+        if (contains(immersive_tiles_[i])) return static_cast<int>(i);
+    return -1;
 }
 
 float QuickPreviewWindow::FooterHeight() const noexcept {
@@ -2071,6 +2159,12 @@ void QuickPreviewWindow::ShowContextMenu(POINT screen) {
         info.glyph = L"\xE946";
         info.shortcut = L"I";
         items.push_back(std::move(info));
+        FluentMenuItem immersive;
+        immersive.command = kImageCmdImmersive;
+        immersive.text = immersive_ ? luling::l10n::Pick(L"经典样式", L"Classic style")
+                                    : luling::l10n::Pick(L"沉浸式看图", L"Immersive viewer");
+        immersive.glyph = L"\xE8A7";
+        items.push_back(std::move(immersive));
     }
     if (text_kind) {
         // Text verbs keep their ids and order; file verbs follow below them.
@@ -2121,6 +2215,11 @@ void QuickPreviewWindow::ShowContextMenu(POINT screen) {
         InvalidateRect(hwnd_, nullptr, FALSE);
     }
     else if (cmd == kImageCmdRotate) RotateImage();
+    else if (cmd == kImageCmdImmersive) {
+        immersive_ = !immersive_;
+        if (!immersive_) image_info_ = false;
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
     else if (cmd == kImageCmdInfo) {
         image_info_ = !image_info_;
         InvalidateRect(hwnd_, nullptr, FALSE);
@@ -2621,6 +2720,7 @@ void QuickPreviewWindow::Render() {
         return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(value), &value, 0) &&
             (value.dwFlags & HCF_HIGHCONTRASTON);
     }();
+    const bool immersive = ImmersiveActive();
     const D2D1_COLOR_F background = high_contrast
         ? D2D1::ColorF(GetSysColor(COLOR_WINDOW))
         : dark_ ? D2D1::ColorF(0x151515) : D2D1::ColorF(0xF7F7F7);
@@ -2629,7 +2729,7 @@ void QuickPreviewWindow::Render() {
         : dark_ ? D2D1::ColorF(0xF4F4F4) : D2D1::ColorF(0x202020);
     const D2D1_COLOR_F secondary = high_contrast ? foreground
         : dark_ ? D2D1::ColorF(0xB8B8B8) : D2D1::ColorF(0x606060);
-    dc->Clear(background);
+    dc->Clear(immersive ? D2D1::ColorF(0x0E0E10) : background);
     ComPtr<ID2D1SolidColorBrush> text_brush;
     ComPtr<ID2D1SolidColorBrush> secondary_brush;
     dc->CreateSolidColorBrush(foreground, &text_brush);
@@ -2637,10 +2737,11 @@ void QuickPreviewWindow::Render() {
     const float width = static_cast<float>(compositor_.Width());
     const float height = static_cast<float>(compositor_.Height());
     const float pad = 20.0f * scale_;
-    const float header = kTitleBarHeight * scale_;
+    const float header = immersive ? 0.0f : kTitleBarHeight * scale_;
     // Header: name on the first line, type · dimensions · size · modified on
     // the second, right of it the open-with button, the position counter and
     // the chrome buttons.
+    if (!immersive) {
     float title_right = width - (kCloseButtonWidth + kChromeButtonWidth * 3.0f + 8.0f +
                                  (ShowsCopyButton() ? kCopyButtonWidth + 6.0f : 0.0f)) * scale_;
     // The open-with chip is the leftmost header control, left of the counter and
@@ -2681,6 +2782,7 @@ void QuickPreviewWindow::Render() {
                   close_brush.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP,
                   DWRITE_MEASURING_MODE_NATURAL);
     DrawChromeButtons(dc, text_brush.get());
+    }
     const D2D1_RECT_F notice_rect = D2D1::RectF(0, header + FindBarHeight(), width, height);
     preview_notice_height_ = DrawPreviewNotice(dc, compositor_.DwriteFactory(), compositor_.SmallFormat(),
         preview_notice_, notice_rect, scale_, CurrentTheme().text, CurrentTheme().fill_hover);
@@ -3115,6 +3217,7 @@ void QuickPreviewWindow::Render() {
         }
     }
     DrawPlayback(dc, text_brush.get());
+    DrawImmersiveChrome(dc, text_brush.get());
     if (!status.empty()) {
         compositor_.TextFormat()->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
         compositor_.TextFormat()->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -3305,6 +3408,16 @@ LRESULT QuickPreviewWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lp
     case WM_LBUTTONDOWN: {
         POINT point{};
         ClientPoint(lparam, point);
+        if (ImmersiveActive()) {
+            const int hit = ImmersiveHitTest(point);
+            if (hit != -1 && owner_ && navigate_message_) {
+                if (GetFocus() != hwnd_) SetFocus(hwnd_);
+                if (hit == -2) PostMessageW(owner_, navigate_message_, static_cast<WPARAM>(-1), 0);
+                else if (hit == -3) PostMessageW(owner_, navigate_message_, 1, 0);
+                else PostMessageW(owner_, navigate_message_, static_cast<WPARAM>(1000 + hit), 0);
+                return 0;
+            }
+        }
         if (PlaybackMouseDown(point)) return 0;
         if (const ChromeButton button = HitChromeButton(point); button != ChromeButton::None) {
             if (GetFocus() != hwnd_) SetFocus(hwnd_);  // provider may hold focus

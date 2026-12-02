@@ -38,6 +38,7 @@
 #include "dir_notify_queue.h"
 #include "text_diff.h"
 #include "session.h"
+#include "window_identity_ui.h"
 #include "context_menu.h"
 #include "batch_rename.h"
 #include "link_resolve.h"
@@ -798,6 +799,11 @@ void FillPaneSlots(AppState& s, ui::WindowViewModel& vm) {
             vm.settings_integration_can_retry = s.settings.IntegrationCanRetry() ||
                 vm.settings_integration_state == 2;
             vm.settings_integration_can_restore = s.settings.IntegrationCanRestore();
+            vm.settings_dialog_auto_enabled = s.appPrefs.dialog_takeover;
+            vm.settings_dialog_auto_state = s.settings.DialogAutoState();
+            vm.settings_dialog_auto_summary = s.settings.DialogAutoSummary();
+            vm.settings_dialog_auto_can_retry = s.settings.DialogAutoCanRetry();
+            vm.settings_dialog_auto_can_restore = s.settings.DialogAutoCanRestore();
             vm.settings_shell_tags = s.appPrefs.shell_tag_menu;
             vm.settings_blank_click_action = s.appPrefs.blank_click_action;
             vm.settings_collision_policy = s.appPrefs.collision_policy;
@@ -2358,6 +2364,11 @@ ui::WindowViewModel BuildVm(AppState& s, bool probe_details) {
         vm.favorites_focus = std::clamp(s.favoritesFocus, 0,
             static_cast<int>(vm.favorites_bar_items.size()) - 1);
     app::FillWindowTabStrip(vm, s.window_tabs);
+    vm.window_identity = app::WindowIdentityShown(s) && app::ValidWindowColor(s.window_identity.color);
+    if (vm.window_identity) {
+        vm.window_identity_name = app::WindowDisplayName(s);
+        vm.window_identity_rgb = app::kWindowColors[s.window_identity.color];
+    }
     vm.show_pinned_tab_names = s.appPrefs.show_pinned_tab_names;
     vm.tab_gradient = s.appPrefs.tab_gradient;
     vm.has_tab_gradient_start =

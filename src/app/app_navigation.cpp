@@ -4,6 +4,8 @@
 #include "app_commands.h"
 #include "window_registry.h"
 #include "window_factory.h"
+#include "window_identity_ui.h"
+#include "reopen_closed.h"
 #include "../fs/bitlocker_volume.h"
 #include "../fs/shell_namespace.h"
 #include "network_locations.h"
@@ -202,6 +204,24 @@ void OpenWorkspace(AppState& s, int index) {
             if (t) StartLoadingPath(s, *t, pth, PathLoadReason::RestoreSession);
         }
         RememberPath(s, w.root);
+    }
+    if (w.smart_sort_column >= 0) {
+        // A smart view pin: restore the folder's sorting, grouping, view and
+        // filter on every visible pane.
+        for (app::Pane* pane : LiveLayout(s).VisiblePanes()) {
+            app::Tab* tab = pane ? pane->ActiveTab() : nullptr;
+            if (!tab) continue;
+            tab->sort_column =
+                static_cast<ui::SortColumn>(std::clamp(w.smart_sort_column, 0, 6));
+            tab->sort_direction =
+                w.smart_sort_direction == 1 ? ui::SortDirection::Desc : ui::SortDirection::Asc;
+            if (w.smart_group_by >= 0) tab->group_by = w.smart_group_by;
+            if (w.smart_view_mode >= 0)
+                tab->view_mode = static_cast<ui::ViewMode>(std::clamp(w.smart_view_mode, 0, 7));
+            tab->wall = w.smart_wall;
+            tab->filter_text = w.smart_filter;
+            ++tab->view_generation;
+        }
     }
     s.places.Save();
     for (const auto& n : s.places.networks) WarmupUnc(s, n.unc);
@@ -1170,6 +1190,9 @@ void StartLoadingPath(AppState& s, app::Tab& tab, const std::wstring& path, Path
             tab.view_mode = mode;
             ++tab.view_generation;
         }
+        tab.wall = s.appPrefs.folder_views.FindWall(normalized) &&
+            (mode == ui::ViewMode::ExtraLargeIcons || mode == ui::ViewMode::LargeIcons ||
+             mode == ui::ViewMode::MediumIcons);
         tab.scroll_x = 0.0f;
         // Sort order is remembered per folder (#26); sessions never stored it,
         // so there is nothing to migrate. Set before the load request below.
@@ -1826,6 +1849,7 @@ void NavigateTo(AppState& s, const std::wstring& path) {
     RememberPath(s, normalized);
     RecordRecentOpen(s, normalized, app::PlaceItemKind::Folder);
     s.timing.first_frame_recorded = false;
+    app::SyncTaskbarWindowTitle(s);
     InvalidateRect(s.hwnd, nullptr, FALSE);
 }
 
@@ -1837,6 +1861,7 @@ void FocusPane(AppState& s, app::Pane* p) {
     for (auto& pane : Panes(s)) pane->focused = (pane.get() == p);
     s.pane = p;
     RememberLayoutFocus(s);
+    app::SyncTaskbarWindowTitle(s);
     app::Tab* tab = p->ActiveTab();
     if (tab) {
         s.scrollTargetY = tab->scroll_y;
@@ -2556,6 +2581,7 @@ void CloseLayoutTab(AppState& s, size_t idx) {
         for (const auto& pane : s.window_tabs.items[idx]->panes)
             DropLiveNetworkSearch(s, pane->view.search_session_id);
     }
+    app::RememberClosingTabs(s, {idx});  // Ctrl+Shift+T brings it back
     s.window_tabs.CloseTab(idx);
     BindCurrentLayout(s);
     RevalidateVisibleFolders(s);
@@ -2577,6 +2603,7 @@ void SwitchTab(AppState& s, size_t idx) {
     s.window_tabs.SwitchTab(idx);
     BindCurrentLayout(s);
     RevalidateVisibleFolders(s);
+    app::SyncTaskbarWindowTitle(s);
     InvalidateRect(s.hwnd, nullptr, FALSE);
 }
 

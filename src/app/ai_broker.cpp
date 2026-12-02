@@ -7,6 +7,7 @@
 #include "ai_rename.h"
 #include "ai_settings.h"
 #include "ai_tools.h"
+#include "ai_tools_cleanup.h"
 #include "ai_write.h"
 #include "app_internal.h"
 #include "app_runtime.h"
@@ -99,13 +100,14 @@ void AppendActivity(const std::wstring& client, const std::string& tool, bool ok
 
 std::string GroupForTool(const std::string& tool) {
     if (tool == "get_state" || tool == "list_folder" || tool == "reveal" ||
-        tool == "list_tabs" || tool == "open_tab" || tool == "get_settings")
+        tool == "list_tabs" || tool == "open_tab" || tool == "get_settings" ||
+        tool == "find_cleanup" || tool == "find_actions")
         return "view";
     if (tool == "organize_files") return "organize";
     if (tool == "rename_files") return "rename";
     if (tool == "delete_files") return "delete";
     if (tool == "copy_files" || tool == "move_files" || tool == "create_folder" ||
-        tool == "undo_last")
+        tool == "undo_last" || tool == "run_actions")
         return "files";
     if (tool == "set_setting") return "settings";
     return {};
@@ -779,9 +781,27 @@ ToolOutcome Execute(AppState* s, const std::wstring& client, const std::string& 
         call.args = args;
         return CallUi(s, call);
     }
-    if (tool == "list_folder") {
+    if (tool == "list_folder" || tool == "find_files" || tool == "search_content" ||
+        tool == "read_file") {
+        if (!s) {
+            ToolOutcome out;
+            out.code = "no_window";
+            out.message = "Luling has no window open.";
+            return out;
+        }
         std::atomic<bool> cancelled{false};
-        return app::ai::RunToolOnWorker(tool, args, cancelled);
+        return app::ai::RunToolOnWorker(*s, tool, args, cancelled);
+    }
+    if (tool == "find_cleanup") {
+        std::atomic<bool> cancelled{false};
+        return app::ai::RunFindCleanup(args, cancelled);
+    }
+    if (tool == "find_actions" || tool == "run_actions") {
+        app::ai::BrokerUiCall call;
+        call.kind = app::ai::BrokerUiCall::Kind::ReadState;
+        call.tool = tool;
+        call.args = args;
+        return CallUi(s, call);
     }
     if (tool == "reveal" || tool == "open_tab") return RunNavigate(s, tool, args);
     if (tool == "list_tabs") return RunListTabs(s);
@@ -938,6 +958,38 @@ void ServeLoop() {
 }
 
 } // namespace
+
+namespace app::ai {
+
+// The in-app assistant's name on the broker's confirmation cards and undo
+// bookkeeping; its actions are listed under it in the activity log too.
+ToolOutcome RunToolAction(AppState& s, const std::string& name, const json::Value& args) {
+    const std::wstring client = L"鹿铃助手";
+    if (name == "reveal" || name == "open_tab") return RunNavigate(&s, name, args);
+    if (name == "list_tabs") return RunListTabs(&s);
+    if (name == "get_settings") return RunGetSettings(&s);
+    if (name == "set_setting") return RunSetSetting(&s, client, args);
+    if (name == "copy_files") return RunTransfer(&s, client, args, false);
+    if (name == "move_files") return RunTransfer(&s, client, args, true);
+    if (name == "create_folder") return RunCreateFolder(&s, client, args);
+    if (name == "undo_last") return RunUndo(&s, client);
+    ToolOutcome out;
+    out.code = "unknown_tool";
+    out.message = "This version does not have that tool.";
+    return out;
+}
+
+} // namespace app::ai
+
+bool AiToolConfirm(AppState& s, std::wstring title, std::wstring message,
+                   std::wstring confirm_text, std::vector<std::wstring> items,
+                   int tone, bool danger) {
+    app::ai::BrokerUiCall ask = ConfirmCard(std::move(title), std::move(message),
+                                            std::move(confirm_text), tone, L"\xE8DE",
+                                            std::move(items), {}, false, false);
+    ask.danger = danger;
+    return Ask(&s, std::move(ask));
+}
 
 LRESULT AiBrokerHandleUiCall(AppState& s, app::ai::BrokerUiCall* call) {
     if (!call) return 0;

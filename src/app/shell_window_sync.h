@@ -22,5 +22,8 @@ bool WindowHasPaneKey(const AppState& s, uint64_t key);
 // WM_EXPLORER_TAKEOVER: opens the source folder, then acknowledges the actual load.
 void HandleExplorerTakeover(AppState& s, const app::ExplorerTakeoverRequest& request);
 void CompleteExplorerNavigation(app::Tab& tab, uint64_t generation, bool success);
+// After a successful Present: acknowledges the handoff whose folder and
+// selection were already enumerated, so the Explorer source may close.
+void CompleteExplorerPresentation(AppState& s);
 
 } // namespace luling

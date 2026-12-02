@@ -44,6 +44,7 @@
 #include "../ui/batch_rename_dialog.h"
 #include "../ui/advanced_search_dialog.h"
 #include "../ui/quick_preview_window.h"
+#include "../common/preview_extensions.h"
 #include "../ui/typography.h"
 #include "../ui/color_picker.h"
 #include "../common/localization.h"
@@ -1064,6 +1065,8 @@ void GroupSelectionIntoFolder(AppState& s);
 void DissolveSelectedFolders(AppState& s);
 void InsertSelectionVerbs(AppState& s, std::vector<ui::FluentMenuItem>& items);
 
+void ToggleWall(AppState& s);
+
 void DispatchMenuCommand(AppState& s, int cmd) {
     diagnostics::DebugLog("cmd", L"id=" + std::to_wstring(cmd));
     // TEMP tracing: log every menu command so a click that never arrives here is
@@ -1094,6 +1097,10 @@ void DispatchMenuCommand(AppState& s, int cmd) {
     if(needs_files && DeferContentSelection(s,[cmd](AppState& v){DispatchMenuCommand(v,cmd);})) return;
     if (cmd >= app::CmdViewBase && cmd < app::CmdViewBase + 8) {
         SetViewMode(s, ui::ViewModeFromIndex(cmd - app::CmdViewBase));
+        return;
+    }
+    if (cmd == app::CmdViewWall) {
+        ToggleWall(s);
         return;
     }
     switch (cmd) {
@@ -2038,6 +2045,7 @@ void ShowBackgroundContextMenu(AppState& s, POINT screen_pt) {
     app::ParseLulingPath(tab->current_path, &kind, nullptr);
     app::BackgroundViewOptions view_options;
     view_options.view_mode = tab->view_mode;
+    view_options.wall = tab->wall;
     view_options.sort_column = tab->sort_column;
     view_options.sort_direction = tab->sort_direction;
     view_options.folder_sort = s.appPrefs.folder_sort_mode;
@@ -2385,6 +2393,11 @@ void SetViewMode(AppState& s, ui::ViewMode mode) {
     if (!tab) return;
     if (s.appPrefs.folder_views.Set(tab->current_path, mode)) s.appPrefs.Save();
     if (tab->view_mode == mode) return;
+    // Leaving an icon grid also leaves its photo-wall state.
+    if (tab->wall) {
+        tab->wall = false;
+        if (s.appPrefs.folder_views.SetWall(tab->current_path, false)) s.appPrefs.Save();
+    }
     if (s.renameIndex >= 0) HideRenameOverlay(s, false);
     const int old_group = tab->EffectiveGroup();
     tab->view_mode = mode;
@@ -2401,8 +2414,21 @@ void SetViewMode(AppState& s, ui::ViewMode mode) {
     InvalidateRect(s.hwnd, nullptr, FALSE);
 }
 
-void ShowViewDropdown(AppState& s, int pane_index) {
-    if (!EnsureMenu(s)) return;
+// Photo wall: a per-folder state of the icon grid, not another view mode.
+void ToggleWall(AppState& s) {
+    app::Tab* tab = ActiveTab(s);
+    if (!tab) return;
+    const bool grid = tab->view_mode == ui::ViewMode::ExtraLargeIcons ||
+                      tab->view_mode == ui::ViewMode::LargeIcons ||
+                      tab->view_mode == ui::ViewMode::MediumIcons;
+    if (!grid) return;
+    tab->wall = !tab->wall;
+    if (s.appPrefs.folder_views.SetWall(tab->current_path, tab->wall)) s.appPrefs.Save();
+    ++tab->view_generation;
+    InvalidateRect(s.hwnd, nullptr, FALSE);
+}
+
+void ShowViewDropdown(AppState& s, int pane_index) {    if (!EnsureMenu(s)) return;
     app::Tab* tab = ActiveTab(s);
     if (!tab) return;
     const ui::WindowViewModel vm = BuildVm(s);
@@ -2417,7 +2443,7 @@ void ShowViewDropdown(AppState& s, int pane_index) {
     POINT anchor{ static_cast<LONG>(button.left), static_cast<LONG>(button.bottom) };
     ClientToScreen(s.hwnd, &anchor);
     auto items = app::BuildViewMenu(tab->view_mode, s.showDetailsPanel,
-        !tab->current_path.empty() && !fs::IsVirtualPath(tab->current_path));
+        !tab->current_path.empty() && !fs::IsVirtualPath(tab->current_path), tab->wall);
     items.back().separator_after=true;
     items.push_back(app::BuildShortcutHints());
     const int cmd = s.menu->TrackPopup(anchor, items);
@@ -2909,6 +2935,21 @@ bool QuickPreviewItemAt(AppState& s, const app::Tab& tab, int index, ui::QuickPr
     item.read_only = IsRecycleTab(&tab) || tab.net_readonly;
     item.position = index + 1;
     item.count = static_cast<int>(tab.EntryCount());
+    item.gallery.clear();
+    item.gallery_index = -1;
+    if (!entry.is_dir) {
+        const int total = static_cast<int>(tab.EntryCount());
+        for (int i = 0; i < total; ++i) {
+            const fs::DirEntry& candidate = tab.EntryAt(static_cast<size_t>(i));
+            if (candidate.is_dir) continue;
+            const size_t dot = candidate.name.rfind(L'.');
+            if (dot == std::wstring::npos) continue;
+            if (!preview::IsImageExtension(std::wstring_view(candidate.name).substr(dot)))
+                continue;
+            if (i == index) item.gallery_index = static_cast<int>(item.gallery.size());
+            item.gallery.push_back(EntryFullPath(tab, i));
+        }
+    }
     return true;
 }
 
@@ -3086,7 +3127,33 @@ void ApplyTreeStamps(AppState& s, UINT_PTR token) {
     });
 }
 
+// Immersive viewer filmstrip: jump to the n-th picture of the listing.
+void NavigateQuickPreviewToGallery(AppState& s, int gallery_index) {
+    app::Tab* tab = ActiveTab(s);
+    if (!tab || !tab->snapshot) return;
+    std::vector<int> pictures;
+    const int count = static_cast<int>(tab->EntryCount());
+    for (int i = 0; i < count; ++i) {
+        const fs::DirEntry& entry = tab->EntryAt(static_cast<size_t>(i));
+        if (entry.is_dir) continue;
+        const size_t dot = entry.name.rfind(L'.');
+        if (dot == std::wstring::npos) continue;
+        if (!preview::IsImageExtension(std::wstring_view(entry.name).substr(dot))) continue;
+        pictures.push_back(i);
+    }
+    if (gallery_index < 0 || gallery_index >= static_cast<int>(pictures.size())) return;
+    tab->MoveFocus(pictures[static_cast<size_t>(gallery_index)], false);
+    EnsureRowVisible(s, *tab, tab->selected_index);
+    ui::QuickPreviewItem item;
+    if (s.quickPreview.visible() && SelectedQuickPreviewItem(s, item)) s.quickPreview.Update(item);
+    InvalidateRect(s.hwnd, nullptr, FALSE);
+}
+
 void NavigateQuickPreview(AppState& s, int direction) {
+    if (direction >= 1000) {
+        NavigateQuickPreviewToGallery(s, direction - 1000);
+        return;
+    }
     app::Tab* tab = ActiveTab(s);
     if (!tab) return;
     ui::WindowViewModel vm = BuildVm(s);

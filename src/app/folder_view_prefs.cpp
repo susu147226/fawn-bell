@@ -55,7 +55,23 @@ bool FolderViewPrefs::Set(const std::wstring& path, ui::ViewMode mode) {
 
 void FolderViewPrefs::ApplyToAll(ui::ViewMode mode) {
     views_.clear();
+    walls_.clear();
     default_ = ui::ViewModeFromIndex(ui::ViewModeIndex(mode));
+}
+
+bool FolderViewPrefs::FindWall(const std::wstring& path) const {
+    const auto key = FolderPrefKey(path);
+    return !key.empty() && walls_.contains(key);
+}
+
+bool FolderViewPrefs::SetWall(const std::wstring& path, bool wall) {
+    const auto key = FolderPrefKey(path);
+    if (key.empty()) return false;
+    const bool present = walls_.contains(key);
+    if (present == wall) return false;
+    if (wall) walls_.insert(key);
+    else walls_.erase(key);
+    return true;
 }
 
 void FolderViewPrefs::AppendJson(std::wstring& out) const {
@@ -77,6 +93,18 @@ void FolderViewPrefs::AppendJson(std::wstring& out) const {
         }
         out += L"]";
     }
+    out += L",\n  \"folder_wall\":[";
+    {
+        bool first = true;
+        for (const auto& path : walls_) {
+            if (!first) out += L",";
+            first = false;
+            out += L"\"";
+            json::Escape(path, out);
+            out += L"\"";
+        }
+    }
+    out += L"]";
 }
 
 void FolderViewPrefs::ReadJson(const std::wstring& input) {
@@ -90,6 +118,8 @@ void FolderViewPrefs::ReadJson(const std::wstring& input) {
         for (const auto& path : json::ExtractStringArray(input, JsonKey(mode)))
             Set(path, mode);
     }
+    for (const auto& path : json::ExtractStringArray(input, L"folder_wall"))
+        SetWall(path, true);
 }
 
 } // namespace luling::app

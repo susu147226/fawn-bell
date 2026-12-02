@@ -50,6 +50,11 @@
 #include "details_meta.h"
 #include "context_menu_prefs.h"
 #include "app_prefs.h"
+#include "background_video.h"
+#include "picker_host_mode.h"
+#include "picker_client_mode.h"
+#include "dialog_auto_mode.h"
+#include "dialog_auto_apply.h"
 #include "startup_launch.h"
 #include "entry_sort.h"
 #include "drop_staging.h"
@@ -139,6 +144,11 @@
 #include "host_routing.h"
 #include "host_window.h"
 #include "window_factory.h"
+#include "window_identity_ui.h"
+#include "reopen_closed.h"
+#include "ai_voice_ui.h"
+#include "window_switcher_ui.h"
+#include "window_overview_ui.h"
 #include "window_merge.h"
 #include "window_move_merge.h"
 #include "operation_reveal.h"
@@ -177,6 +187,7 @@ void UnregisterAssocChangeNotify() {
 #include "tray_reveal.h"
 #include "default_file_manager.h"
 #include "shell_window_sync.h"
+#include "explorer_window_veil.h"
 #include <commctrl.h>
 #include <dbt.h> // WM_DEVICECHANGE / DEV_BROADCAST_HDR
 
@@ -288,6 +299,9 @@ void Render(AppState& s) {
         hidden_frame[0] == L'1';
     // An occluded flip chain advances to an unpainted buffer after Present.
     if (!hidden_capture) s.compositor.Present();
+    // The takeover closes an Explorer source only after the page it opened has
+    // actually been presented in this Luling window.
+    if (!hidden_capture) CompleteExplorerPresentation(s);
     const auto present_end = std::chrono::steady_clock::now();
     s.timing.present_ms = std::chrono::duration<double, std::milli>(present_end - present_start).count();
 
@@ -372,6 +386,7 @@ static app::WindowSessionSnapshot CaptureSessionWindow(AppState& w) {
         snap.window_rect = wp.rcNormalPosition;
         snap.maximized = (wp.showCmd == SW_SHOWMAXIMIZED);
     }
+    snap.identity = w.window_identity;
     snap.layout = CaptureWindowLayout(w);
     RememberLayoutFocus(w);
     for (const auto& group : w.window_tabs.tab_groups)
@@ -424,6 +439,12 @@ static app::SessionSnapshot CaptureWindowSession(AppState& s, HWND hwnd) {
     });
     if (snap.windows.empty()) snap.windows.push_back(CaptureSessionWindow(s));
     snap.focused_window = std::clamp(focused, 0, static_cast<int>(snap.windows.size()) - 1);
+    // Windows closed by hand: Ctrl+Shift+T reopens them after a restart too.
+    const auto& closed = s.core.closed_windows.Items();
+    const size_t first = closed.size() > app::kSessionClosedWindows
+        ? closed.size() - app::kSessionClosedWindows : 0;
+    for (size_t i = first; i < closed.size(); ++i)
+        snap.closed_windows.push_back(app::ClosedWindowToSession(closed[i]));
     return snap;
 }
 
@@ -627,6 +648,15 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         s->tray_controller.HandleTaskbarCreated();   // Explorer restarted or came up late
         return 0;
     }
+    if (s && app::TaskbarButtonCreatedMessage() == msg && msg != 0) {
+        app::SyncWindowOverlay(*s);   // the taskbar button exists now
+        return 0;
+    }
+    if (s) {
+        LRESULT overview_result = 0;
+        if (app::WindowOverviewMessage(*s, hwnd, msg, wParam, lParam, overview_result)) return overview_result;
+    }
+    if (s && app::WindowSwitcherMessage(*s, hwnd, msg, wParam, lParam)) return 0;
 
     switch (msg) {
     case WM_NCACTIVATE:
@@ -714,6 +744,7 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
 
         if (s->window_restore) {
             // A window reopened from the session: its own layout and tabs.
+            s->window_identity = s->window_restore->identity;
             ApplyWindowLayout(*s, s->window_restore->layout);
             if (!s->window_restore->layout_tabs.empty()) {
                 s->pane = nullptr;
@@ -764,6 +795,9 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 init.adopt_index = static_cast<size_t>(index);
                 OpenLulingWindow(*s, init);
             },
+            [s](const std::vector<size_t>& indices) {
+                app::RememberClosingTabs(*s, indices);  // Ctrl+Shift+T brings them back
+            },
         });
         if (init_core) {
         if (s->isolatedTest) {
@@ -801,6 +835,12 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             }
         }
         s->appPrefs.Load();
+        {
+            // Keep the per-user CLSID registration in step with the saved
+            // choice; succeeds silently when it already matches.
+            std::wstring dialog_auto_error;
+            app::ApplyDialogTakeover(s->appPrefs.dialog_takeover, dialog_auto_error);
+        }
         s->schedule.persist = !s->shot.active && !s->menushot && !s->isolatedTest;
         s->schedule.Load();
         // Must be in effect before any restored tab's first snapshot lands:
@@ -1165,7 +1205,10 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         else if (open_default_location)
             startPath = app::DefaultLocation(s->appPrefs); // empty = This PC
         s->pane->NewTab(startPath);
-        if (s->shot.active) s->pane->ActiveTab()->view_mode = s->shot.view_mode;
+        if (s->shot.active) {
+            s->pane->ActiveTab()->view_mode = s->shot.view_mode;
+            if (s->shot.wall) s->pane->ActiveTab()->wall = true;
+        }
         StartLoadingPath(*s, *s->pane->ActiveTab(), startPath,
             !s->shot.active && !s->session_path.empty()
                 ? PathLoadReason::RestoreSession : PathLoadReason::Navigate);
@@ -1204,6 +1247,9 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         }
         if (init_core && !s->shot.active && !s->session_extra_windows.empty())
             PostMessageW(hwnd, WM_OPEN_SESSION_WINDOWS, 0, 0);
+        // Multi-window: give this window a color; from the second window on
+        // every window shows its name and dot.
+        app::SyncWindowIdentities(*s);
         return 0;
     }
 
@@ -1355,6 +1401,8 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         if (!last_window && s && !s->core.exiting) {
             if (AppState* next = s->core.windows.MostRecentExcept(hwnd))
                 MovePinnedTabsInto(*s, *next);
+            // Ctrl+Shift+T reopens it; the window that stays offers it back.
+            app::RememberClosingWindow(*s);
         }
         break;
     }
@@ -1389,6 +1437,14 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         OpenWindowOrTab(*s, WindowInit{path});
         return 0;
     }
+
+    case WM_REOPEN_CLOSED_TABS:
+        if (s) app::ReopenClosedTabs(*s);
+        return 0;
+
+    case WM_REOPEN_CLOSED_WINDOW:
+        if (s) app::ReopenClosedWindow(*s);
+        return 0;
 
     case WM_UNDO_WINDOW_MERGE: {
         if (!s) return 0;
@@ -1466,6 +1522,9 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             if (s->appPrefs.accent_rgb.empty())
                 ApplyAccentFromPrefs(*s, true);
             ApplyAppWindowChrome(*s);
+            // The taskbar dots are ringed in the taskbar's color, which
+            // follows the Windows mode rather than Luling's own theme.
+            app::SyncWindowIdentities(*s);
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return 0;
@@ -1636,6 +1695,10 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     }
 
     case WM_TIMER: {
+        if (s && wParam == kTimerVoice) {
+            app::ai::AiVoiceRunDue(*s);
+            return 0;
+        }
         if (s && wParam == kTimerUncProbeRetry) {
             KillTimer(hwnd, kTimerUncProbeRetry);
             PumpUncProbe(*s);
@@ -1699,6 +1762,23 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             if (TickSidebarRefresh(*s, now)) dirty = true;
             TickSessionAutosave(*s, hwnd, now);
             if (s->renderer.TickDetailsPreview(now)) dirty = true;
+            if (s->renderer.PumpWallpaperAnimation()) {
+                // A GIF/APNG wallpaper keeps the UI timer fast and repaints the
+                // window at the animation's own pace.
+                g_uiTimerPacer.NoteActivity(now);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            {
+                RECT client{};
+                GetClientRect(hwnd, &client);
+                const SIZE client_size{client.right - client.left, client.bottom - client.top};
+                app::SyncBackgroundVideo(hwnd, s->appPrefs.background_image, client_size);
+                if (auto frame = app::TickBackgroundVideo(hwnd)) {
+                    s->renderer.SetVideoFrame(std::move(frame), s->appPrefs.background_image);
+                    g_uiTimerPacer.NoteActivity(now);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+            }
             if (s->renderer.TickMotion(now)) {
                 // Paced by the frame pump when it runs; the timer only
                 // re-arms it so the two never both render the same motion.
@@ -2062,6 +2142,8 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
 
     case WM_KEYDOWN:
         if (s && HandleGlobalSearchHotkeyCapture(*s, static_cast<UINT>(wParam))) return 0;
+        // Ctrl+` (the key below Esc): the window switcher, held and released.
+        if (s && app::HandleWindowSwitcherKey(*s, wParam, lParam)) return 0;
         if (s && wParam == VK_ESCAPE && s->detailsPreviewPanning) {
             s->detailsPreviewPanning = false;
             s->renderer.EndDetailsPreviewPan();
@@ -2774,7 +2856,10 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             RecordP1StartupRollback(*s);
 #endif
             s->framePump.Stop();
-            StopShellWindows(*s);
+            app::StopBackgroundVideo(hwnd);
+            // Shell registrations and the takeover are process-level: the
+            // remaining windows keep using them until the last one goes.
+            if (last_window) StopShellWindows(*s);
             ShutdownDetailsSizeWalk(*s);
             CancelSidebarRefresh(*s);
             if (last_window) {
@@ -2803,6 +2888,12 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     InstallTrayRevealHook(*next);
                 }
             }
+            // The window count changed: names and dots only show while
+            // several windows are open.
+            if (!last_window) {
+                if (AppState* recent = s->core.windows.MostRecent()) app::SyncWindowIdentities(*recent);
+            }
+            app::ReleaseWindowOverlay(*s);
 
             if (s->dropTarget) {
                 RevokeDragDrop(hwnd);
@@ -3205,6 +3296,11 @@ bool SkipSingletonFromArgv() {
     for (int i = 1; i < __argc; ++i) {
         if (wcscmp(__wargv[i], L"--selftest") == 0 ||
             wcscmp(__wargv[i], L"--picker-live") == 0 ||
+            wcscmp(__wargv[i], L"--picker-host") == 0 ||
+            wcscmp(__wargv[i], L"--picker-remote-test") == 0 ||
+            wcscmp(__wargv[i], L"--dialog-auto-enable") == 0 ||
+            wcscmp(__wargv[i], L"--dialog-auto-disable") == 0 ||
+            wcscmp(__wargv[i], L"--dialog-auto-status") == 0 ||
             wcscmp(__wargv[i], L"--material-selftest") == 0 ||
             wcscmp(__wargv[i], L"--seed-shell-verbs") == 0 ||
             wcscmp(__wargv[i], L"--shot") == 0 ||
@@ -3261,6 +3357,25 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int nCmdShow) {
         if (wcscmp(__wargv[i], L"--picker-live") == 0) {
             l10n::Initialize(hInstance, L"system");
             const int rc = RunPickerLive(i + 1);
+            OleUninitialize();
+            return rc;
+        }
+        if (wcscmp(__wargv[i], L"--picker-host") == 0) {
+            l10n::Initialize(hInstance, L"system");
+            const int rc = app::RunPickerHostMode(__argc - i - 1, __wargv + i + 1);
+            OleUninitialize();
+            return rc;
+        }
+        if (wcscmp(__wargv[i], L"--picker-remote-test") == 0) {
+            l10n::Initialize(hInstance, L"system");
+            const int rc = app::RunPickerRemoteTest(__argc - i - 1, __wargv + i + 1);
+            OleUninitialize();
+            return rc;
+        }
+        if (wcscmp(__wargv[i], L"--dialog-auto-enable") == 0 ||
+            wcscmp(__wargv[i], L"--dialog-auto-disable") == 0 ||
+            wcscmp(__wargv[i], L"--dialog-auto-status") == 0) {
+            const int rc = app::RunDialogAutoCommand(__argc - i, __wargv + i);
             OleUninitialize();
             return rc;
         }
@@ -3347,6 +3462,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int nCmdShow) {
                 if (i != focused)
                     state.session_extra_windows.push_back(session.windows[static_cast<size_t>(i)]);
         }
+        if (session.focused_window >= 0 &&
+            session.focused_window < static_cast<int>(session.windows.size()))
+            state.window_identity = session.windows[static_cast<size_t>(session.focused_window)].identity;
+        // Windows closed by hand: Ctrl+Shift+T reopens them after a restart.
+        for (const auto& closed : session.closed_windows)
+            state.core.closed_windows.Push(app::ClosedWindowFromSession(closed, ++state.core.close_seq));
     }
 
     // Parse command line.
@@ -3460,6 +3581,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int nCmdShow) {
             state.showFps = true;
         } else if (wcscmp(__wargv[i], L"--view") == 0 && i + 1 < __argc) {
             state.shot.view_mode = ui::ParseViewMode(__wargv[++i]);
+        } else if (wcscmp(__wargv[i], L"--wall") == 0) {
+            state.shot.wall = true;
         } else if (wcscmp(__wargv[i], L"--size") == 0 && i + 1 < __argc) {
             int requestedWidth = 0;
             int requestedHeight = 0;
@@ -3572,6 +3695,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int nCmdShow) {
         });
     if (!host_created) return 1;
     state.core.service_window = state.core.host.Hwnd();
+    // A previous Luling may have crashed while an Explorer window was veiled;
+    // restore it even when the takeover is off now.
+    app::UnveilAbandonedExplorerWindows();
     diagnostics::DebugLog("app", L"host ready");
 
     WNDCLASSEXW wc{};

@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <mutex>
 #include <type_traits>
@@ -49,10 +50,16 @@ bool Disconnected(HRESULT hr) {
 } // namespace
 
 void TraceShellWindows(const wchar_t* format, ...) {
-#ifdef LULING_WITH_SELFTEST
     static const std::wstring path = [] {
+#ifdef LULING_WITH_SELFTEST
+        wchar_t selftest[MAX_PATH]{};
+        const DWORD selftest_length =
+            GetEnvironmentVariableW(L"LULING_TEST_SHELL_WINDOWS_LOG", selftest, MAX_PATH);
+        if (selftest_length > 0 && selftest_length < MAX_PATH) return std::wstring(selftest);
+#endif
+        // Field diagnosis of the Explorer takeover without a debug build.
         wchar_t buffer[MAX_PATH]{};
-        const DWORD length = GetEnvironmentVariableW(L"LULING_TEST_SHELL_WINDOWS_LOG", buffer, MAX_PATH);
+        const DWORD length = GetEnvironmentVariableW(L"LULING_TAKEOVER_TRACE", buffer, MAX_PATH);
         return length > 0 && length < MAX_PATH ? std::wstring(buffer) : std::wstring();
     }();
     if (path.empty()) return;
@@ -77,9 +84,6 @@ void TraceShellWindows(const wchar_t* format, ...) {
     DWORD written = 0;
     WriteFile(file, text, static_cast<DWORD>(end + 1), &written, nullptr);
     CloseHandle(file);
-#else
-    (void)format;
-#endif
 }
 
 namespace {
@@ -90,16 +94,42 @@ struct PidlDeleter {
 };
 using UniquePidl = std::unique_ptr<std::remove_pointer_t<PIDLIST_ABSOLUTE>, PidlDeleter>;
 
-UniquePidl FolderPidl(const std::wstring& path) {
+// A folder's location as FindWindowSW matches it: byte for byte, without
+// canonicalizing. File Explorer registers its windows under the path form
+// (This PC\C:\Users\…, ILCreateFromPath); SHParseDisplayName gives the
+// known-folder form (Desktop\…, Downloads) for folders below a known folder.
+// Callers use both — Chromium and Electron ("show in folder") parse through
+// the desktop folder, others call ILCreateFromPath — so a pane registers
+// under the second form too when it differs (`alias`).
+struct FolderPidls {
+    UniquePidl primary;
+    UniquePidl alias;
+};
+
+bool SamePidlBytes(PCIDLIST_ABSOLUTE a, PCIDLIST_ABSOLUTE b) {
+    const UINT size = ILGetSize(a);
+    return size == ILGetSize(b) && memcmp(a, b, size) == 0;
+}
+
+FolderPidls FolderPidlsFor(const std::wstring& path) {
+    FolderPidls pidls;
 #ifdef LULING_SHELL_WINDOW_REGISTRY_TEST
-    return UniquePidl(ShellRegistryTestFolder(path));
+    pidls.primary.reset(ShellRegistryTestFolder(path));
 #else
     PIDLIST_ABSOLUTE pidl = nullptr;
-    const HRESULT hr = path.empty()
-        ? SHGetKnownFolderIDList(FOLDERID_ComputerFolder, 0, nullptr, &pidl)
-        : SHParseDisplayName(path.c_str(), nullptr, &pidl, 0, nullptr);
-    return SUCCEEDED(hr) ? UniquePidl(pidl) : UniquePidl();
+    if (path.empty()) {
+        if (SUCCEEDED(SHGetKnownFolderIDList(FOLDERID_ComputerFolder, 0, nullptr, &pidl)))
+            pidls.primary.reset(pidl);
+        return pidls;
+    }
+    pidls.primary.reset(ILCreateFromPathW(path.c_str()));
+    if (SUCCEEDED(SHParseDisplayName(path.c_str(), nullptr, &pidl, 0, nullptr)))
+        pidls.alias.reset(pidl);
 #endif
+    if (!pidls.primary) pidls.primary = std::move(pidls.alias);
+    if (pidls.primary && pidls.alias && SamePidlBytes(pidls.primary.get(), pidls.alias.get()))
+        pidls.alias.reset();
+    return pidls;
 }
 
 std::wstring PidlName(PCIDLIST_ABSOLUTE pidl, SIGDN kind) {
@@ -429,9 +459,12 @@ public:
         }
         if (SUCCEEDED(failure)) {
             std::vector<uint64_t> removed;
-            for (const auto& [key, entry] : registered_) {
-                if (entry.revoking || std::none_of(wanted_.begin(), wanted_.end(),
-                    [&](const auto& value) { return value.key == key; })) removed.push_back(key);
+            for (const auto& [slot, entry] : registered_) {
+                const bool wanted_key = std::any_of(wanted_.begin(), wanted_.end(),
+                    [&](const auto& value) { return value.key == slot.first; });
+                if ((entry.revoking || !wanted_key) &&
+                    std::find(removed.begin(), removed.end(), slot.first) == removed.end())
+                    removed.push_back(slot.first);
             }
             for (const auto key : removed) {
                 if (shared_.stopping) return;
@@ -441,14 +474,14 @@ public:
             }
             if (!Disconnected(failure)) for (const auto& wanted : wanted_) {
                 if (shared_.stopping) return;
-                const auto hr = Advance(wanted.key, wanted.path);
+                const auto hr = Advance(wanted.key, wanted.path, wanted.window);
                 if (FAILED(hr)) failure = hr;
                 if (Disconnected(hr)) break;
             }
         }
         if (Disconnected(failure)) {
-            for (auto& [key, entry] : registered_) {
-                (void)key;
+            for (auto& [slot, entry] : registered_) {
+                (void)slot;
                 if (entry.view) entry.view->SetFolder(UniquePidl());
             }
             registered_.clear();
@@ -467,8 +500,9 @@ public:
         }
 #ifdef LULING_SHELL_WINDOW_REGISTRY_TEST
         std::vector<ShellWindowEntry> acknowledged;
-        for (const auto& [key, entry] : registered_)
-            if (entry.ready) acknowledged.push_back({key, entry.path});
+        for (const auto& [slot, entry] : registered_)
+            if (entry.ready && slot.second == kPrimaryForm)
+                acknowledged.push_back({slot.first, entry.path, entry.window});
         ShellRegistryTestApplied(acknowledged);
 #endif
     }
@@ -478,19 +512,52 @@ public:
         return now >= due_ ? 0 : static_cast<DWORD>((std::min)(due_ - now, ULONGLONG(kRetryMaxMs)));
     }
 private:
+    // A pane's registration under one location form (FolderPidls).
+    static constexpr int kPrimaryForm = 0;
+    static constexpr int kAliasForm = 1;
+    using Slot = std::pair<uint64_t, int>;   // pane key, form
     struct Registered {
         long cookie = 0, window_cookie = 0;
         bool pending = false, bound = false, ready = false, revoking = false;
         std::wstring path;
+        HWND window = nullptr;  // the Luling window showing the pane
         ComPtr<FolderView> view;
         ComPtr<BrowserApp> app;
     };
-    HRESULT Advance(uint64_t key, const std::wstring& path) {
-        auto& entry = registered_[key];
-        if (entry.revoking) return E_PENDING;
+    bool Settled(const Slot& slot, const std::wstring& path, HWND window) const {
+        const auto found = registered_.find(slot);
+        return found != registered_.end() && found->second.ready &&
+            found->second.window == window &&
+            _wcsicmp(found->second.path.c_str(), path.c_str()) == 0;
+    }
+    HRESULT Advance(uint64_t key, const std::wstring& path, HWND pane_window) {
+        const auto primary = registered_.find({key, kPrimaryForm});
+        if (primary != registered_.end() && primary->second.revoking) return E_PENDING;
+        // An alias slot exists while the path needs one (a failed one is retried).
+        if (Settled({key, kPrimaryForm}, path, pane_window) &&
+            (!registered_.count({key, kAliasForm}) || Settled({key, kAliasForm}, path, pane_window)))
+            return S_OK;
+        FolderPidls pidls = FolderPidlsFor(path);
+        if (!pidls.primary) return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+        HRESULT hr = AdvanceSlot({key, kPrimaryForm}, path, pane_window, std::move(pidls.primary));
+        if (FAILED(hr)) return hr;
+        return pidls.alias ? AdvanceSlot({key, kAliasForm}, path, pane_window, std::move(pidls.alias))
+                           : Revoke({key, kAliasForm});
+    }
+    HRESULT AdvanceSlot(const Slot& slot, const std::wstring& path, HWND pane_window, UniquePidl folder) {
+        const HWND window = pane_window ? pane_window : shared_.window;
+        const auto existing = registered_.find(slot);
+        if (existing != registered_.end()) {
+            if (existing->second.revoking) return E_PENDING;
+            if (existing->second.window != window) {
+                // The pane moved to another window: the old registration named
+                // the old window and must be replaced, not navigated.
+                const HRESULT hr = Revoke(slot);
+                if (FAILED(hr)) return hr;
+            }
+        }
+        auto& entry = registered_[slot];
         if (entry.ready && _wcsicmp(entry.path.c_str(), path.c_str()) == 0) return S_OK;
-        UniquePidl folder = FolderPidl(path);
-        if (!folder) return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
         VARIANT location;
         VariantInit(&location);
         HRESULT hr = InitVariantFromBuffer(folder.get(), ILGetSize(folder.get()), &location);
@@ -503,13 +570,13 @@ private:
         }
         if (SUCCEEDED(hr) && !entry.bound && !shared_.stopping) {
             if (!entry.view) {
-                entry.view.Attach(new FolderView(key, shared_.window, shared_.select_message));
+                entry.view.Attach(new FolderView(slot.first, window, shared_.select_message));
                 entry.view->SetFolder(UniquePidl(ILCloneFull(folder.get())));
                 ComPtr<FolderDocument> document;
                 document.Attach(new FolderDocument(entry.view.Get()));
-                entry.app.Attach(new BrowserApp(shared_.window, document.Get(), entry.view.Get()));
+                entry.app.Attach(new BrowserApp(window, document.Get(), entry.view.Get()));
             }
-            hr = windows_->Register(entry.app.Get(), HandleToLong(shared_.window), SWC_BROWSER, &entry.window_cookie);
+            hr = windows_->Register(entry.app.Get(), HandleToLong(window), SWC_BROWSER, &entry.window_cookie);
             entry.bound = SUCCEEDED(hr);
         }
         if (SUCCEEDED(hr) && !shared_.stopping) {
@@ -517,14 +584,15 @@ private:
             if (SUCCEEDED(hr)) {
                 entry.view->SetFolder(std::move(folder));
                 entry.path = path;
+                entry.window = window;
                 entry.ready = true;
             }
         }
         VariantClear(&location);
         return hr;
     }
-    HRESULT Revoke(uint64_t key) {
-        const auto found = registered_.find(key);
+    HRESULT Revoke(const Slot& slot) {
+        const auto found = registered_.find(slot);
         if (found == registered_.end()) return S_OK;
         auto& entry = found->second;
         entry.revoking = true;
@@ -544,9 +612,14 @@ private:
         registered_.erase(found);
         return S_OK;
     }
+    HRESULT Revoke(uint64_t key) {
+        const HRESULT primary = Revoke({key, kPrimaryForm});
+        if (FAILED(primary)) return primary;
+        return Revoke({key, kAliasForm});
+    }
     ShellWindowRegistry::Shared& shared_;
     ComPtr<IShellWindows> windows_;
-    std::map<uint64_t, Registered> registered_;
+    std::map<Slot, Registered> registered_;
     std::vector<ShellWindowEntry> wanted_;
     uint64_t revision_ = 0;
     bool dirty_ = false;

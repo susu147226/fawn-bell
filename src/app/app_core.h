@@ -13,6 +13,8 @@
 #include "live_network_search.h"
 #include "host_window.h"
 #include "window_registry.h"
+#include "closed_tabs.h"
+#include "closed_windows.h"
 #include "places.h"
 #include "shell_window_registry.h"
 #include "explorer_window_takeover.h"
@@ -124,6 +126,11 @@ struct AppCore {
     // process endpoint and forwards routed notifications to the most recent
     // window. Declared last so it is torn down first.
     app::BasicWindowRegistry<AppState> windows;
+    // Ctrl+Shift+T: tabs and windows closed by hand, numbered by close_seq
+    // so it reopens whichever went last (reopen_closed.h).
+    uint64_t close_seq = 0;
+    app::ClosedTabStack closed_tabs;
+    app::ClosedWindowStack closed_windows;
     bool started = false;  // the first window ran the process-level setup
     bool exiting = false;  // closing every window: not a user-close of one
     app::HostWindow host;

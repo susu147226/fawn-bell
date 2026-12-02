@@ -4,6 +4,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace luling::ui {
 struct QuickPreviewItem {
@@ -14,6 +15,10 @@ struct QuickPreviewItem {
     bool read_only = false;
     // 1-based place in the listing and its length; 0 when unknown.
     int position = 0, count = 0;
+    // Immersive viewer: the pictures of the listing in display order, and
+    // this item's place in it (-1 when it is not a picture).
+    std::vector<std::wstring> gallery;
+    int gallery_index = -1;
 };
 
 enum class QuickPreviewAction : int {

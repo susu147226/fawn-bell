@@ -321,6 +321,38 @@ D2D1_RECT_F MainRenderer::WindowManagerRect(float w) const {
     return D2D1::RectF(left, top, left + size, top + size);
 }
 
+MainRenderer::WindowIdentityGeometry MainRenderer::WindowIdentityLayout(const WindowViewModel& vm, float w) const {
+    WindowIdentityGeometry g;
+    if (!vm.window_identity || vm.window_identity_name.empty() || !compositor_) return g;
+    const float left = 12.0f * scale_ + 24.0f * scale_ + 8.0f * scale_;
+    const float limit = EffectiveSidebarWidth(w) - 12.0f * scale_;
+    const D2D1_RECT_F toggle = SidebarToggleRect(w);
+    const bool title_rail = sidebar_collapsed_;
+    if (!(toggle.right > toggle.left && title_rail)) {
+        const float text = MeasureLayoutText(compositor_, compositor_->DwriteFactory(),
+                                             compositor_->HeaderFormat(), vm.window_identity_name);
+        const float width = (std::min)(limit - left, 28.0f * scale_ + text);
+        if (width >= 40.0f * scale_) {
+            const float height = 28.0f * scale_;
+            const float top = (title_bar_height_ - height) * 0.5f;
+            g.hit = D2D1::RectF(left, top, left + width, top + height);
+            g.dot_radius = 5.0f * scale_;
+            g.dot = D2D1::Point2F(left + 6.0f * scale_ + g.dot_radius, top + height * 0.5f);
+            return g;
+        }
+    }
+    // Collapsed rail: only the dot, on the corner of the toggle.
+    g.dot_radius = 4.0f * scale_;
+    if (toggle.right > toggle.left) {
+        g.dot = D2D1::Point2F(toggle.right - 3.0f * scale_, toggle.bottom - 3.0f * scale_);
+    } else {
+        g.dot = D2D1::Point2F(12.0f * scale_ + 22.0f * scale_, title_bar_height_ - 8.0f * scale_);
+    }
+    const float reach = g.dot_radius + 3.0f * scale_;
+    g.hit = D2D1::RectF(g.dot.x - reach, g.dot.y - reach, g.dot.x + reach, g.dot.y + reach);
+    return g;
+}
+
 D2D1_RECT_F MainRenderer::ToolbarRect(float w) const {
     return D2D1::RectF(EffectiveSidebarWidth(w), title_bar_height_, w, title_bar_height_ + toolbar_height_);
 }
@@ -853,6 +885,10 @@ void MainRenderer::Render(const WindowViewModel& vm, const D2D1_RECT_F& rect,
     }
     if (group_wheel_.Visible())
         group_wheel_.Draw(dc, compositor_->DwriteFactory(), compositor_->TextFormat(), theme);
+    if (window_switcher_.IsOpen())
+        window_switcher_.Draw(dc, compositor_->DwriteFactory(), compositor_->TextFormat(), theme);
+    if (window_overview_.IsOpen())
+        window_overview_.Draw(dc, compositor_->DwriteFactory(), compositor_->TextFormat(), theme);
 
 }
 
@@ -1148,21 +1184,48 @@ void MainRenderer::DrawTitleBar(const WindowViewModel& vm, const D2D1_RECT_F& re
     }
     x += mark + 8.0f * scale_;
     const float brandRight = EffectiveSidebarWidth(right) - 12.0f * scale_;
-    const std::wstring appName = l10n::Get(l10n::StringId::AppName);
-    const float nameWidth = MeasureLayoutText(compositor_, compositor_->DwriteFactory(),
-        compositor_->HeaderFormat(), appName);
-    if (x + nameWidth <= brandRight) {
-        MakeBrush(dc, theme.text, brText_);
-        DrawTextRect(dc, compositor_->HeaderFormat(), brText_.get(), appName,
-            x, 0.0f, nameWidth + 1.0f * scale_, h);
-        x += nameWidth + 12.0f * scale_;
-        const auto description = l10n::Get(l10n::StringId::AppDescription);
-        const float descriptionWidth = MeasureLayoutText(compositor_, compositor_->DwriteFactory(),
-            compositor_->SmallFormat(), description);
-        if (x + descriptionWidth <= brandRight) {
-            MakeBrush(dc, theme.text_secondary, brTextSecondary_);
-            DrawTextRect(dc, compositor_->SmallFormat(), brTextSecondary_.get(), description,
-                x, 0.0f, descriptionWidth + 1.0f * scale_, h);
+    const WindowIdentityGeometry identity = WindowIdentityLayout(vm, right);
+    if (identity.hit.right > identity.hit.left) {
+        // Multi-window: this window's dot and name replace the product name.
+        const bool compact = identity.hit.right - identity.hit.left < 30.0f * scale_;
+        if (!compact) {
+            if (IsHovered(vm, HitTestResult::WindowIdentity)) {
+                MakeBrush(dc, theme.fill_hover, brFillHover_);
+                const float radius = theme.radius_control * scale_;
+                dc->FillRoundedRectangle(D2D1::RoundedRect(identity.hit, radius, radius), brFillHover_.get());
+            }
+            MakeBrush(dc, HexColor(vm.window_identity_rgb), brAccent_);
+            dc->FillEllipse(D2D1::Ellipse(identity.dot, identity.dot_radius, identity.dot_radius), brAccent_.get());
+            const float text_x = identity.dot.x + identity.dot_radius + 6.0f * scale_;
+            MakeBrush(dc, theme.text, brText_);
+            DrawTextEndEllipsis(dc, compositor_->DwriteFactory(), compositor_->HeaderFormat(),
+                                brText_.get(), vm.window_identity_name, text_x, 0.0f,
+                                identity.hit.right - 6.0f * scale_ - text_x, h);
+        } else {
+            // Collapsed rail: the dot alone, ringed in the title bar color.
+            MakeBrush(dc, theme.surface_title, brAccent_);
+            dc->FillEllipse(D2D1::Ellipse(identity.dot, identity.dot_radius + 1.5f * scale_,
+                                          identity.dot_radius + 1.5f * scale_), brAccent_.get());
+            MakeBrush(dc, HexColor(vm.window_identity_rgb), brAccent_);
+            dc->FillEllipse(D2D1::Ellipse(identity.dot, identity.dot_radius, identity.dot_radius), brAccent_.get());
+        }
+    } else {
+        const std::wstring appName = l10n::Get(l10n::StringId::AppName);
+        const float nameWidth = MeasureLayoutText(compositor_, compositor_->DwriteFactory(),
+            compositor_->HeaderFormat(), appName);
+        if (x + nameWidth <= brandRight) {
+            MakeBrush(dc, theme.text, brText_);
+            DrawTextRect(dc, compositor_->HeaderFormat(), brText_.get(), appName,
+                x, 0.0f, nameWidth + 1.0f * scale_, h);
+            x += nameWidth + 12.0f * scale_;
+            const auto description = l10n::Get(l10n::StringId::AppDescription);
+            const float descriptionWidth = MeasureLayoutText(compositor_, compositor_->DwriteFactory(),
+                compositor_->SmallFormat(), description);
+            if (x + descriptionWidth <= brandRight) {
+                MakeBrush(dc, theme.text_secondary, brTextSecondary_);
+                DrawTextRect(dc, compositor_->SmallFormat(), brTextSecondary_.get(), description,
+                    x, 0.0f, descriptionWidth + 1.0f * scale_, h);
+            }
         }
     }
 

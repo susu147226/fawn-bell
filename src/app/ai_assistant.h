@@ -19,6 +19,9 @@ struct AiAgent;   // the turn driver (ai_agent.cpp)
 namespace ui {
 struct WindowViewModel;
 }
+namespace app::ai {
+struct VoiceUi;  // 语音输入 state: recorder, recognition queue, menu, card
+}
 
 struct AiAssistantState {
     bool open = false;
@@ -66,6 +69,7 @@ struct AiAssistantState {
     std::wstring model_label = L"deepseek-flash";
     std::wstring effort_label;
     std::shared_ptr<AiConnUi> conn;
+    std::shared_ptr<app::ai::VoiceUi> voice;
     std::shared_ptr<AiSettingsEdits> settings_edits;
     std::shared_ptr<AiAgent> agent;
     // The status bar chip while a turn runs (ui::StatusAiState).

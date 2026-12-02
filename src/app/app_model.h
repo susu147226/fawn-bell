@@ -57,6 +57,8 @@ struct Tab {
     float scroll_y = 0.0f;
     float scroll_x = 0.0f;
     ui::ViewMode view_mode = ui::ViewMode::Details;
+    // Icon grids drawn as a photo wall: thumbnails fill the cell, no names.
+    bool wall = false;
     uint64_t view_generation = 1;
     std::vector<CreateRenameIntent> create_rename_intents;
     ui::SortColumn sort_column = ui::SortColumn::Name;

@@ -39,8 +39,11 @@ bool IsPickerImageName(std::wstring_view name) {
     if (dot == std::wstring_view::npos) return false;
     std::wstring ext(name.substr(dot + 1));
     for (wchar_t& ch : ext) ch = static_cast<wchar_t>(std::towlower(ch));
-    // Same list as the system picker this replaces.
-    for (const wchar_t* known : {L"jpg", L"jpeg", L"png", L"bmp", L"webp", L"jfif"}) {
+    // The image picker also chooses the window wallpaper, so animated
+    // pictures and videos are valid here.
+    for (const wchar_t* known : {L"jpg", L"jpeg", L"png", L"bmp", L"webp", L"jfif", L"gif", L"apng",
+                                 L"mp4", L"m4v", L"mkv", L"mov", L"avi", L"wmv", L"webm", L"flv",
+                                 L"mpg", L"mpeg", L"ts", L"mts", L"3gp", L"ogv", L"rmvb"}) {
         if (ext == known) return true;
     }
     return false;

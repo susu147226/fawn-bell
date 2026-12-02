@@ -38,6 +38,16 @@ inline std::wstring IntegrationHint(const WindowViewModel& vm) {
 }
 inline constexpr l10n::StringId kIntegrationChips[]={l10n::StringId::IntegrationExperimentalTag,
     l10n::StringId::IntegrationFactRunning,l10n::StringId::IntegrationFactShift,l10n::StringId::IntegrationFactWin11};
+inline IntegrationBadgeInfo MakeDialogAutoBadge(const WindowViewModel& vm) {
+    using I=l10n::StringId;
+    if(vm.settings_dialog_auto_state==3) return {l10n::Get(I::IntegrationFailed),fluent::BadgeKind::Danger};
+    if(vm.settings_dialog_auto_state==2) return {l10n::Get(I::IntegrationPartial),fluent::BadgeKind::Warning};
+    if(!vm.settings_dialog_auto_enabled) return {l10n::Get(I::IntegrationOff),fluent::BadgeKind::Neutral};
+    return {l10n::Get(I::IntegrationOn),fluent::BadgeKind::Success};
+}
+inline bool DialogAutoHasProblem(const WindowViewModel& vm) {
+    return vm.settings_dialog_auto_state>=2;
+}
 
 
 float LayoutSettingsContent(SettingsLayout& l, const WindowViewModel& vm, float scale,

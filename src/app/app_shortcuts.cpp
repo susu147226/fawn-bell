@@ -12,6 +12,7 @@
 #include "vertical_tabs.h"
 #include "favorites_bar.h"
 #include "window_merge.h"
+#include "reopen_closed.h"
 #include "../common/localization.h"
 
 namespace luling::app {
@@ -76,6 +77,7 @@ bool RunShortcutCommand(AppState& s, int command) {
     case C::LayoutFour: ApplyLayoutPreset(s, LayoutPreset::FourGrid); return true;
     case C::CustomizeToolbar: ShowToolbarCustomize(s); return true;
     case C::FavoritesBar: ToggleFavoritesBar(s); return true;
+    case C::ReopenClosed: return ReopenLastClosed(s);
     default: return false;
     }
 }

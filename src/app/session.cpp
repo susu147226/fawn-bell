@@ -137,9 +137,12 @@ std::wstring WindowSessionToJson(const WindowSessionSnapshot& w) {
         order += std::to_wstring(l.sidebar_order[i]);
     }
     std::wostringstream f;
+    std::wstring escaped;
+    luling::json::Escape(w.identity.name, escaped);
     f << L"    {\"left\":" << w.window_rect.left << L",\"top\":" << w.window_rect.top
       << L",\"right\":" << w.window_rect.right << L",\"bottom\":" << w.window_rect.bottom
-      << L",\"maximized\":" << (w.maximized ? L"true" : L"false") << L",\n";
+      << L",\"maximized\":" << (w.maximized ? L"true" : L"false")
+      << L",\"windowName\":\"" << escaped << L"\",\"windowColor\":" << w.identity.color << L",\n";
     f << L"     \"sidebarCollapsed\":" << l.sidebar_collapsed
       << L",\"sidebarHidden\":" << l.sidebar_hidden
       << L",\"sidebarOrder\":\"" << order << L"\""
@@ -184,6 +187,8 @@ WindowSessionSnapshot ParseWindowSessionJson(const std::wstring& wj) {
                          luling::json::ExtractInt(wj, L"right"),
                          luling::json::ExtractInt(wj, L"bottom")};
     w.maximized = luling::json::ExtractBool(wj, L"maximized", false);
+    w.identity.name = luling::json::ExtractString(wj, L"windowName");
+    w.identity.color = luling::json::ExtractInt(wj, L"windowColor", -1);
     WindowLayoutSnapshot& l = w.layout;
     l.sidebar_collapsed = luling::json::ExtractInt(wj, L"sidebarCollapsed");
     l.sidebar_hidden = luling::json::ExtractInt(wj, L"sidebarHidden");
@@ -420,6 +425,18 @@ std::wstring SessionToJson(const SessionSnapshot& snap) {
             f << (i ? L",\n" : L"") << WindowSessionToJson(snap.windows[i]);
         f << L"\n  ]";
     }
+    if (!snap.closed_windows.empty()) {
+        f << L",\n  \"closedWindows\":[\n";
+        for (size_t i = 0; i < snap.closed_windows.size(); ++i) {
+            f << (i ? L",\n" : L"");
+            std::wstring body = WindowSessionToJson(snap.closed_windows[i].window);
+            std::wstring closed_name;
+            luling::json::Escape(snap.closed_windows[i].name, closed_name);
+            if (!body.empty() && body.back() == L'}') body.pop_back();
+            f << body << L",\"closedName\":\"" << closed_name << L"\"}";
+        }
+        f << L"\n  ]";
+    }
     f << L"\n}\n";
     return f.str();
 }
@@ -565,6 +582,20 @@ bool ParseSessionJson(const std::wstring& json, SessionSnapshot& snap) {
     }
     snap.focused_window = std::clamp(luling::json::ExtractInt(json, L"focusedWindow"), 0,
                                      static_cast<int>(snap.windows.size()) - 1);
+    // Windows closed by hand: Ctrl+Shift+T reopens them after a restart too.
+    snap.closed_windows.clear();
+    std::wstring closedBody;
+    if (ExtractJsonArray(json, L"closedWindows", closedBody)) {
+        std::vector<std::wstring> objects;
+        if (SplitTopLevelObjects(closedBody, objects)) {
+            for (const std::wstring& wj : objects) {
+                ClosedWindowSessionSnapshot closed;
+                closed.window = ParseWindowSessionJson(wj);
+                closed.name = luling::json::ExtractString(wj, L"closedName");
+                snap.closed_windows.push_back(std::move(closed));
+            }
+        }
+    }
     return true;
 }
 

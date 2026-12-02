@@ -56,6 +56,13 @@ struct BrokerUiCall {
 
 } // namespace app::ai
 
+// A Luling-style confirmation card from any AI tool: the user must accept it
+// in the window before the caller changes anything. `items` are listed under
+// the message (the plan). False when the user declined or no window is open.
+bool AiToolConfirm(AppState& s, std::wstring title, std::wstring message,
+                   std::wstring confirm_text, std::vector<std::wstring> items,
+                   int tone, bool danger);
+
 // Window message the broker uses to run a BrokerUiCall on the UI thread.
 inline constexpr UINT kAiBrokerUiMessage = WM_APP + 0x53;
 LRESULT AiBrokerHandleUiCall(AppState& s, app::ai::BrokerUiCall* call);

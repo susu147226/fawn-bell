@@ -156,6 +156,30 @@ void MainRenderer::DrawSettingsAi(const WindowViewModel& vm, const D2D1_RECT_F& 
                                             o.groups_foot.right - o.groups_foot.left, theme.text_secondary);
         }
 
+        // 外部 MCP 服务器.
+        text(ai_text::ServersSection(), o.servers_section);
+        button(o.servers_add, ai_text::ServerAdd(), kAiServerAdd);
+        button(o.servers_open, ai_text::ServersOpen(), kAiServerOpenConfig);
+        card(o.servers_card);
+        if (v->servers.empty()) empty_text(o.servers_empty, ai_text::ServersEmpty());
+        for (size_t i = 0; i < o.servers.size() && i < v->servers.size(); ++i) {
+            const AiServerRowView& srv = v->servers[i];
+            const auto& r = o.servers[i];
+            DrawIconText(r.left + 16 * s, r.top + 16 * s, 24 * s, 24 * s, L"\xE968", L"",
+                         theme.text_secondary, 0.85f);
+            text(srv.name, D2D1::RectF(r.left + 54 * s, r.top + 10 * s, r.right - 160 * s,
+                                       r.top + 32 * s));
+            painter_.DrawWrappedCaption(ai_text::ServerDetail(srv),
+                                        D2D1::Point2F(r.left + 54 * s, r.top + 32 * s),
+                                        r.right - r.left - 54 * s - 160 * s, theme.text_secondary);
+            fluent::ControlState state{};
+            state.checked = srv.on;
+            state.hovered = hovered(kAiServerToggleBase + static_cast<int>(i));
+            painter_.DrawSwitch(o.server_toggles[i], L"", state);
+            button(o.server_removes[i], ai_text::ServerRemove(),
+                   kAiServerRemoveBase + static_cast<int>(i));
+        }
+
         // 已连接的 AI 应用.
         text(ai_text::AppsSection(), o.apps_section);
         card(o.apps_card);

@@ -114,6 +114,15 @@ Section "鹿铃" SecMain
   ; replaces the program files and nothing else — wiping the data directory also
   ; wiped what the user had set up, which is worse than any stale cache. Caches
   ; and the index stay too; the new build migrates them on its own.
+  ;
+  ; The dialog-takeover DLL is loaded into other applications, so its file
+  ; cannot be deleted or replaced in place. Keep the versioned directory across
+  ; the wipe; this build then drops its own version beside the old ones.
+  StrCpy $2 "$TEMP\LulingDialogBridge"
+  RMDir /r "$2"
+  IfFileExists "$INSTDIR\DialogBridge\*.*" 0 luling_bridge_saved
+    Rename "$INSTDIR\DialogBridge" "$2"
+  luling_bridge_saved:
   RMDir /r "$INSTDIR"
 
   Delete "$DESKTOP\鹿铃.lnk"
@@ -145,6 +154,14 @@ Section "鹿铃" SecMain
   File "${ROOT}\LICENSE"
   File "${ROOT}\LICENSE-luling.md"
   File "${ROOT}\NOTICE"
+
+  ; Restore the versions loaded by other applications, then add this build.
+  IfFileExists "$2\*.*" 0 luling_bridge_restored
+    Rename "$2" "$INSTDIR\DialogBridge"
+  luling_bridge_restored:
+  SetOutPath "$INSTDIR\DialogBridge\${VERSION}"
+  File /nonfatal "${BUILDDIR}\LulingDialogAuto64.dll"
+  SetOutPath "$INSTDIR"
 
 !ifdef PACKSDIR
   ; The preview packs ship as the very .lzms files a download would have fetched,
@@ -199,6 +216,11 @@ Section "Uninstall"
   ExecWait 'taskkill /f /im "Luling.Document.exe"' $0
   ExecWait 'taskkill /f /im "Luling.AI.exe"' $0
   ExecWait 'taskkill /f /im luling_shell.exe' $0
+  ; Drop the per-user open-dialog registration before its DLL disappears:
+  ; it points into $INSTDIR and must not outlive the files.
+  IfFileExists "$INSTDIR\luling.exe" 0 luling_no_dialog_disable
+    ExecWait '"$INSTDIR\luling.exe" --dialog-auto-disable' $0
+  luling_no_dialog_disable:
   ExecWait 'sc stop LulingIndex' $0
   ExecWait 'sc delete LulingIndex' $0
 

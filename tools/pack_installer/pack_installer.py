@@ -56,8 +56,15 @@ DEFAULT_LAYOUT = [
     ("third_party/md4c/LICENSE.md", "licenses/md4c/LICENSE.md"),
 ]
 
+# The open/save dialog takeover DLL is optional: source builds that did not
+# build it still produce a valid installer. It lives in a versioned directory
+# because other applications load it and its file cannot be replaced in place.
+OPTIONAL_LAYOUT = [
+    ("{build}/LulingDialogAuto64.dll", "DialogBridge/{version}/LulingDialogAuto64.dll"),
+]
 
-def collect(root: Path, build: Path) -> list[tuple[Path, str]]:
+
+def collect(root: Path, build: Path, version: str) -> list[tuple[Path, str]]:
     items: list[tuple[Path, str]] = []
     for pattern, dest in DEFAULT_LAYOUT:
         src = pattern.format(build=build.as_posix())
@@ -72,6 +79,11 @@ def collect(root: Path, build: Path) -> list[tuple[Path, str]]:
             if not src_path.is_file():
                 raise SystemExit(f"missing file: {src_path}")
             items.append((src_path, dest))
+    for pattern, dest in OPTIONAL_LAYOUT:
+        src = pattern.format(build=build.as_posix(), version=version)
+        src_path = Path(src) if Path(src).is_absolute() else root / src
+        if src_path.is_file():
+            items.append((src_path, dest.format(version=version)))
     return items
 
 
@@ -113,7 +125,7 @@ def main() -> int:
     build = Path(args.build)
     stub = Path(args.stub)
     started = time.time()
-    items = collect(root, build)
+    items = collect(root, build, args.version)
     xz, stats = build_payload(items, args.version, args.channel)
     stub_bytes = stub.read_bytes()
     trailer = TRAILER.pack(MAGIC, len(stub_bytes), len(xz), hashlib.sha256(xz).digest())
