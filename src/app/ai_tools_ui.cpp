@@ -2,6 +2,7 @@
 // thread (ai_tools.h RunToolOnUi).
 #include "ai_tools.h"
 
+#include "ai_tools_actions.h"
 #include "app_internal.h"
 #include "app_runtime.h"
 
@@ -66,13 +67,15 @@ json::Value StateSnapshot(AppState& s) {
     return out;
 }
 
-ToolOutcome RunToolOnUi(AppState& s, const std::string& name, const json::Value&) {
+ToolOutcome RunToolOnUi(AppState& s, const std::string& name, const json::Value& args) {
     ToolOutcome out;
     if (name == "get_state") {
         out.data = StateSnapshot(s);
         out.ok = true;
         return out;
     }
+    if (name == "find_actions") return RunFindActions(s, args);
+    if (name == "run_actions") return RunRunActions(s, args);
     out.code = "unknown_tool";
     out.message = "This version does not have that tool.";
     return out;

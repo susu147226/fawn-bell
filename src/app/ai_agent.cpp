@@ -744,12 +744,14 @@ void StartNextTool(AppState& s) {
 
     const std::wstring title = app::ai::ToolTitle(call.name);
     auto job = std::make_shared<AiAgent::Job>();
-    if (call.name == "get_state") {
-        AddStep(s, a, ui::AiIcon::Window, title, {}, Text(L"正在读取鹿铃当前的文件夹和选中项…"));
+    if (app::ai::ToolNeedsUiThread(call.name)) {
+        const bool reading = call.name == "get_state";
+        AddStep(s, a, ui::AiIcon::Window, title, {},
+                reading ? Text(L"正在读取鹿铃当前的文件夹和选中项…") : Text(L"正在执行…"));
         job->out = app::ai::RunToolOnUi(s, call.name, args);
         job->done.store(true);
         a.job = job;
-        SetChip(s, ui::StatusAiState::Busy, L"读取中");
+        SetChip(s, ui::StatusAiState::Busy, reading ? L"读取中" : L"执行中");
         ArmPump(s, true);
         return;   // the pump picks it up on the next tick
     }
@@ -843,6 +845,7 @@ void FinishTool(AppState& s, app::ai::ToolOutcome out) {
         e.set("code", out.code);
         e.set("message", out.message);
         err.set("error", std::move(e));
+        if (out.data.is_object()) err.set("data", out.data);
         text = json::Serialize(err);
     }
     if (text.size() > kMaxToolText) {

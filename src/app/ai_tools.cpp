@@ -1,5 +1,7 @@
 // ai_tools.cpp - The read-only tools (ai_tools.h).
 #include "ai_tools.h"
+#include "ai_tools_actions.h"
+#include "ai_tools_cleanup.h"
 #include "ai_tools_extra.h"
 #include "ai_tools_memory.h"
 #include "ai_tools_mcp.h"
@@ -334,6 +336,96 @@ const json::Value& BuildTools() {
         }
         {
             json::Value fields = json::Value::Object();
+            json::Value folders = json::Value::Object();
+            folders.set("type", "array");
+            folders.set("description", json::Utf8(L"Folders to review: absolute paths or known folder names. Use get_state for the open folder."));
+            json::Value item = json::Value::Object();
+            item.set("type", "string");
+            folders.set("items", std::move(item));
+            fields.set("folders", std::move(folders));
+            json::Value kinds = json::Value::Object();
+            kinds.set("type", "array");
+            kinds.set("description", json::Utf8(L"What to look for. Default: everything except old_videos (off; ask the user first)."));
+            json::Value kind = json::Value::Object();
+            json::Value kindValues = json::Value::Array();
+            kindValues.push("installers");
+            kindValues.push("extracted");
+            kindValues.push("copies");
+            kindValues.push("temp");
+            kindValues.push("old_videos");
+            kindValues.push("empty_folders");
+            kindValues.push("empty_files");
+            kind.set("enum", std::move(kindValues));
+            kinds.set("items", std::move(kind));
+            fields.set("kinds", std::move(kinds));
+            json::Value req = json::Value::Array();
+            req.push("folders");
+            list.push(ToolDef(
+                "find_cleanup",
+                "Reviews the user's folders for things safe to clear, as Pulse does: installers whose "
+                "program is already installed, archives whose extracted folder sits beside them, "
+                "\"- Copy\" duplicates of a file next to the original, untouched temp files, old videos "
+                "(off by default), plus empty folders and 0-byte files. Each group says how many files "
+                "and bytes it reclaims and why. Read-only: nothing is deleted here; give the paths the "
+                "user wants cleared to delete_files afterwards (Recycle Bin, confirmed on a card).",
+                std::move(fields), std::move(req)));
+        }
+        {
+            json::Value fields = json::Value::Object();
+            fields.set("query", StringField(L"Words to match against the action id, title, category and keywords, in Chinese or English."));
+            json::Value max_actions = json::Value::Object();
+            max_actions.set("type", "integer");
+            max_actions.set("description", "How many actions to return (1-40, default 8).");
+            fields.set("limit", std::move(max_actions));
+            list.push(ToolDef(
+                "find_actions",
+                "Looks up Luling's actions (its menu commands, panels, view, sort, grouping, selection, "
+                "windows, tabs and tools) for run_actions, when what the user wants is not in run_actions' "
+                "common actions. Matches words in Chinese or English. Returns up to 8, best first: id, "
+                "title, args (the shape it takes), the current value, whether it can run now (enabled "
+                "false with why) and the user's shortcut.",
+                std::move(fields), json::Value::Array()));
+        }
+        {
+            json::Value fields = json::Value::Object();
+            json::Value steps = json::Value::Object();
+            steps.set("type", "array");
+            steps.set("description", json::Utf8(L"The steps in order (at most 12)."));
+            json::Value stepProps = json::Value::Object();
+            stepProps.set("action", StringField(L"The action id from find_actions, e.g. view.mode or nav.go."));
+            json::Value stepArgs = json::Value::Object();
+            stepArgs.set("type", "object");
+            stepArgs.set("description", json::Utf8(L"The action's arguments: path, pane, tab, layout, panes, view, by, desc, order, show, name, extensions, type, modified, size, items, mode — whichever the action takes."));
+            stepProps.set("args", std::move(stepArgs));
+            stepProps.set("wait", StringField(L"Optional: listing_loaded waits for the folder listing before the step."));
+            json::Value step = json::Value::Object();
+            step.set("type", "object");
+            step.set("properties", std::move(stepProps));
+            json::Value stepReq = json::Value::Array();
+            stepReq.push("action");
+            step.set("required", std::move(stepReq));
+            steps.set("items", std::move(step));
+            fields.set("steps", std::move(steps));
+            json::Value req = json::Value::Array();
+            req.push("steps");
+            list.push(ToolDef(
+                "run_actions",
+                "Does things in Luling itself, in order (at most 12 steps): windows, tabs, layouts with the "
+                "folders in the panes, view, sort, grouping, panels, selection, new folders and any action "
+                "find_actions returns. View steps act at once and the user can undo them. These are UI "
+                "commands, not file operations; deleting or moving files goes through delete_files / "
+                "move_files / copy_files. Stops at the first step that fails; earlier steps stay done. "
+                "Returns each step's outcome. Each step is {action, args}. Common actions (args): "
+                "window.layout {layout, panes}, nav.go {path, pane}, window.new {path}, tab.new {path}, "
+                "tab.close, tab.to_window, tab.activate {tab}, pane.to_window {pane}, window.merge, "
+                "window.overview, nav.back, nav.up, view.mode {view}, view.sort {by, desc}, "
+                "view.group {by}, view.folders {order}, sidebar.toggle {show}, favbar.toggle {show}, "
+                "details.toggle {show}, select.items {name, extensions, type, modified, size, items, "
+                "mode}, select.all, select.clear, file.new_folder {name}, edit.undo.",
+                std::move(fields), std::move(req)));
+        }
+        {
+            json::Value fields = json::Value::Object();
             json::Value action = json::Value::Object();
             action.set("type", "string");
             json::Value values = json::Value::Array();
@@ -596,6 +688,9 @@ std::wstring ToolTitle(const std::string& name) {
     if (name == "inspect_archive") return L"查看压缩包";
     if (name == "disk_usage") return L"查看磁盘空间";
     if (name == "find_duplicates") return L"查找重复文件";
+    if (name == "find_cleanup") return L"检查可清理内容";
+    if (name == "find_actions") return L"查找动作";
+    if (name == "run_actions") return L"执行动作";
     if (name == "manage_memory") return L"管理记忆";
     if (name == "manage_workflows") return L"管理工作流";
     if (name == "web_search") return L"网络搜索";
@@ -605,7 +700,9 @@ std::wstring ToolTitle(const std::string& name) {
     return L"执行工具";
 }
 
-bool ToolNeedsUiThread(const std::string& name) { return name == "get_state"; }
+bool ToolNeedsUiThread(const std::string& name) {
+    return name == "get_state" || IsActionTool(name);
+}
 
 ToolOutcome RunToolOnWorker(AppState& s, const std::string& name, const json::Value& args,
                             const std::atomic<bool>& cancelled) {
@@ -622,6 +719,7 @@ ToolOutcome RunToolOnWorker(AppState& s, const std::string& name, const json::Va
         name == "fetch_url")
         return RunExtraTool(name, args, cancelled);
     if (name == "manage_memory" || name == "manage_workflows") return RunMemoryTool(name, args);
+    if (name == "find_cleanup") return RunFindCleanup(args, cancelled);
     if (name == "run_task") return RunTaskTool(s, args, cancelled);
     if (IsMcpToolName(name)) return RunMcpTool(s, name, args, cancelled);
     if (name != "list_folder") {

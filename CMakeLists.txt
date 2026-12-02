@@ -265,6 +265,7 @@ add_executable(luling_ai_tools_test
     src/bench/ai_tools_test_main.cpp
     src/app/ai_tools_read.cpp
     src/app/ai_tools_extra.cpp
+    src/app/ai_tools_cleanup.cpp
     src/app/ai_web_search.cpp
     src/fs/fs_enum.cpp
     src/common/json_value.cpp)

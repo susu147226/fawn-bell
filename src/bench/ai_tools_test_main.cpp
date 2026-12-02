@@ -1,6 +1,7 @@
 // ai_tools_test_main.cpp - the assistant's read-only, compare, duplicate,
 // archive and web-parse tools against a throwaway tree under %TEMP% (no
 // window, no user files touched, no network).
+#include "../app/ai_tools_cleanup.h"
 #include "../app/ai_tools_extra.h"
 #include "../app/ai_tools_read.h"
 #include "../app/ai_web_search.h"
@@ -8,6 +9,7 @@
 
 #include <windows.h>
 
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -51,6 +53,10 @@ size_t Count(const luling::app::ai::ToolOutcome& out, const char* key) {
 
 luling::app::ai::ToolOutcome RunExtra(const char* tool, luling::json::Value args) {
     return luling::app::ai::RunExtraTool(tool, args, g_cancelled);
+}
+
+luling::app::ai::ToolOutcome RunCleanup(luling::json::Value args) {
+    return luling::app::ai::RunFindCleanup(args, g_cancelled);
 }
 
 void Put16(std::string& s, uint32_t v) {
@@ -138,6 +144,27 @@ int main() {
         std::ofstream(root / L"right" / L"only_right.txt", std::ios::binary) << "only right\n";
     }
     WriteStoreZip(root / L"test.zip");
+
+    // find_cleanup's fixture, apart from the tree the other cases count.
+    const std::filesystem::path cleanup_root =
+        std::filesystem::path(temp) / (L"luling-ai-cleanup-test-" + std::to_wstring(GetCurrentProcessId()));
+    std::filesystem::remove_all(cleanup_root, ec);
+    std::filesystem::create_directories(cleanup_root / L"empty", ec);
+    std::filesystem::create_directories(cleanup_root / L"pack", ec);
+    {
+        std::ofstream(cleanup_root / L"zero.dat", std::ios::binary);
+        std::ofstream(cleanup_root / L"junk.tmp", std::ios::binary) << "temp";
+        std::ofstream(cleanup_root / L"report.txt", std::ios::binary) << "report";
+        std::ofstream(cleanup_root / L"report (1).txt", std::ios::binary) << "copy";
+        std::ofstream(cleanup_root / L"pack.zip", std::ios::binary) << "PK";
+        std::ofstream(cleanup_root / L"pack" / L"inside.txt", std::ios::binary) << "inside";
+    }
+    // Past the in-use guards: recent files are not suggested.
+    {
+        const auto old = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24);
+        std::filesystem::last_write_time(cleanup_root / L"zero.dat", old, ec);
+        std::filesystem::last_write_time(cleanup_root / L"junk.tmp", old, ec);
+    }
 
     printf("fixture ready\n");
     // find_files: flat, recursive (skipping the recycle bin), contains, case.
@@ -335,6 +362,69 @@ int main() {
         Check(out.ok && total && total->as_number() > 0, "disk_usage reports the drive size");
     }
 
+    // find_cleanup: Pulse's categories, the kinds filter and the refusal.
+    {
+        auto args = Args();
+        luling::json::Value folders = luling::json::Value::Array();
+        folders.push(Utf8(cleanup_root));
+        args.set("folders", std::move(folders));
+        const auto out = RunCleanup(args);
+        auto group = [&](const char* kind) -> const luling::json::Value* {
+            const auto* groups = out.data.find("groups");
+            if (!groups) return nullptr;
+            for (const auto& g : groups->items())
+                if (g.get_string("kind") == kind) return &g;
+            return nullptr;
+        };
+        const auto* empty_folders = group("empty_folders");
+        const auto* empty_files = group("empty_files");
+        const auto* temp_files = group("temp");
+        const auto* copies = group("copies");
+        const auto* extracted = group("extracted");
+        bool empty_folder_ok = false;
+        if (empty_folders && empty_folders->find("items") && empty_folders->find("items")->size() == 1) {
+            const std::string path = empty_folders->find("items")->at(0).get_string("path");
+            empty_folder_ok = path.size() >= 6 && path.compare(path.size() - 6, 6, "\\empty") == 0;
+        }
+        auto count_is = [](const luling::json::Value* g, int64_t want) {
+            return g && g->find("files") &&
+                   static_cast<int64_t>(g->find("files")->as_number()) == want;
+        };
+        const auto* reclaim = out.data.find("reclaimable_bytes");
+        const bool cleanup_ok =
+            out.ok && empty_folder_ok && count_is(empty_files, 1) && count_is(temp_files, 1) &&
+            temp_files->find("bytes") && static_cast<int64_t>(temp_files->find("bytes")->as_number()) == 4 &&
+            count_is(copies, 1) && count_is(extracted, 1) &&
+            copies->find("items")->at(0).get_string("original") == "report.txt" &&
+            extracted->find("items")->at(0).get_string("folder") == "pack" &&
+            reclaim && static_cast<int64_t>(reclaim->as_number()) > 0 && !group("old_videos");
+        if (!cleanup_ok) printf("cleanup out: %s\n", luling::json::Serialize(out.data).c_str());
+        Check(cleanup_ok,
+              "find_cleanup reports copies, extracted archives, temp, empty folders and files");
+    }
+    {
+        auto args = Args();
+        luling::json::Value folders = luling::json::Value::Array();
+        folders.push(Utf8(cleanup_root));
+        args.set("folders", std::move(folders));
+        luling::json::Value kinds = luling::json::Value::Array();
+        kinds.push("empty_folders");
+        args.set("kinds", std::move(kinds));
+        const auto out = RunCleanup(args);
+        const auto* groups = out.data.find("groups");
+        Check(out.ok && groups && groups->size() == 1 &&
+                  groups->at(0).get_string("kind") == "empty_folders",
+              "find_cleanup honors the kinds filter");
+    }
+    {
+        auto args = Args();
+        luling::json::Value folders = luling::json::Value::Array();
+        folders.push("C:\\");
+        args.set("folders", std::move(folders));
+        const auto out = RunCleanup(args);
+        Check(!out.ok && out.code == "too_broad", "find_cleanup refuses a whole drive");
+    }
+
     // Web helpers: SSRF guard and DuckDuckGo HTML parsing (no network).
     {
         const bool private_ip = !luling::app::ai::ValidatePublicHttpUrl("http://127.0.0.1/x");
@@ -356,6 +446,7 @@ int main() {
 
     printf("extra done\n");
     std::filesystem::remove_all(root, ec);
+    std::filesystem::remove_all(cleanup_root, ec);
 
     printf("\n%d passed, %d failed\n", passed, failures);
     return failures == 0 ? 0 : 1;
