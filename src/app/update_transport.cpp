@@ -8,7 +8,11 @@ namespace luling::app {
 namespace {
 struct HttpHandle {
     HINTERNET value = nullptr;
-    ~HttpHandle() { if (value) WinHttpCloseHandle(value); }
+    ~HttpHandle() { Reset(); }
+    void Reset() {
+        if (value) WinHttpCloseHandle(value);
+        value = nullptr;
+    }
 };
 }
 
@@ -54,29 +58,52 @@ bool ReadUpdateResponseWithProgress(std::wstring_view url, uint64_t maximum_byte
     std::wstring path(parts.lpszUrlPath, parts.dwUrlPathLength);
     if (parts.dwExtraInfoLength) path.append(parts.lpszExtraInfo, parts.dwExtraInfoLength);
     if (path.empty()) path = L"/";
-    HttpHandle session{WinHttpOpen(L"Luling Update/" LULING_VERSION_STRING,
-        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
-    if (!session.value) { error = GetLastError(); return false; }
-    WinHttpSetTimeouts(session.value, 5000, 5000, 10000, 10000);
-    HttpHandle connection{WinHttpConnect(session.value, host.c_str(), parts.nPort, 0)};
-    if (!connection.value) { error = GetLastError(); return false; }
-    HttpHandle request{WinHttpOpenRequest(connection.value, L"GET", path.c_str(), nullptr,
-        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)};
-    if (!request.value) { error = GetLastError(); return false; }
-    // GitHub release assets redirect to its CDN. Never follow an HTTPS downgrade.
-    DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
-    DWORD redirects = 5;
-    if (!WinHttpSetOption(request.value, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy)) ||
-        !WinHttpSetOption(request.value, WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS, &redirects, sizeof(redirects))) {
-        error = GetLastError();
+    HttpHandle session, connection, request;
+    // GitHub's CDN occasionally resets a connection before the first byte;
+    // retry the handshake itself (a failed consume can only be retried by the
+    // caller, which resets its file).
+    constexpr int kHandshakeAttempts = 3;
+    bool sent = false;
+    for (int attempt = 0; attempt < kHandshakeAttempts && !sent; ++attempt) {
+        if (cancelled) {
+            error = ERROR_CANCELLED;
+            return false;
+        }
+        if (attempt) Sleep(400u * static_cast<DWORD>(attempt));
+        session.Reset();
+        connection.Reset();
+        request.Reset();
+        session.value = WinHttpOpen(L"Luling Update/" LULING_VERSION_STRING,
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        if (!session.value) { error = GetLastError(); continue; }
+        WinHttpSetTimeouts(session.value, 5000, 5000, 10000, 10000);
+        connection.value = WinHttpConnect(session.value, host.c_str(), parts.nPort, 0);
+        if (!connection.value) { error = GetLastError(); continue; }
+        request.value = WinHttpOpenRequest(connection.value, L"GET", path.c_str(), nullptr,
+            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+        if (!request.value) { error = GetLastError(); continue; }
+        // GitHub release assets redirect to its CDN. Never follow an HTTPS downgrade.
+        DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+        DWORD redirects = 5;
+        if (!WinHttpSetOption(request.value, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy)) ||
+            !WinHttpSetOption(request.value, WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS, &redirects,
+                              sizeof(redirects))) {
+            error = GetLastError();
+            continue;
+        }
+        if (!WinHttpSendRequest(request.value, L"Cache-Control: no-cache\r\n", static_cast<DWORD>(-1),
+                WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+            !WinHttpReceiveResponse(request.value, nullptr)) {
+            error = GetLastError();
+            continue;
+        }
+        sent = true;
+    }
+    if (!sent) {
+        if (!error) error = ERROR_WINHTTP_CONNECTION_ERROR;
         return false;
     }
     const ULONGLONG deadline = GetTickCount64() + 10 * 60 * 1000;
-    if (!WinHttpSendRequest(request.value, L"Cache-Control: no-cache\r\n", static_cast<DWORD>(-1),
-            WINHTTP_NO_REQUEST_DATA, 0, 0, 0) || !WinHttpReceiveResponse(request.value, nullptr)) {
-        error = GetLastError();
-        return false;
-    }
     DWORD status = 0, size = sizeof(status);
     if (!WinHttpQueryHeaders(request.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
             WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX) || status != 200) {
@@ -160,22 +187,26 @@ bool ReadUpdateWithFallback(std::wstring_view url, uint64_t maximum_bytes,
     const auto accelerated = AcceleratedUpdateUrl(url);
     const auto secondary = accelerated.empty() ? std::wstring{} : L"https://gh-proxy.com/" + std::wstring(url);
     const std::array<std::wstring_view, 3> sources{accelerated, secondary, url};
-    for (const auto source : sources) {
-        if (source.empty()) continue;
-        if (cancelled) { category = UpdateError::Network; error = ERROR_CANCELLED; return false; }
-        if (!reset()) {
-            category = UpdateError::LocalIo;
-            error = GetLastError();
-            if (!error) error = ERROR_WRITE_FAULT;
-            return false;
+    // Two rounds: a reset in the middle of a large asset costs one source, not
+    // the whole download; the next round tries every source again.
+    for (int round = 0; round < 2; ++round) {
+        for (const auto source : sources) {
+            if (source.empty()) continue;
+            if (cancelled) { category = UpdateError::Network; error = ERROR_CANCELLED; return false; }
+            if (!reset()) {
+                category = UpdateError::LocalIo;
+                error = GetLastError();
+                if (!error) error = ERROR_WRITE_FAULT;
+                return false;
+            }
+            if (read(source, maximum_bytes, cancelled, consume, category, error)) {
+                category = UpdateError::None;
+                error = ERROR_SUCCESS;
+                return true;
+            }
+            if (cancelled || error == ERROR_CANCELLED ||
+                (category != UpdateError::Network && category != UpdateError::HttpStatus)) return false;
         }
-        if (read(source, maximum_bytes, cancelled, consume, category, error)) {
-            category = UpdateError::None;
-            error = ERROR_SUCCESS;
-            return true;
-        }
-        if (cancelled || error == ERROR_CANCELLED ||
-            (category != UpdateError::Network && category != UpdateError::HttpStatus)) return false;
     }
     return false;
 }
