@@ -105,9 +105,10 @@ void TestConfirm() {
 
 void TestPickerModel() {
     Check(IsPickerImageName(L"a.JPG") && IsPickerImageName(L"b.webp") &&
-              IsPickerImageName(L"c.jfif") && !IsPickerImageName(L"d.gif") &&
+              IsPickerImageName(L"c.jfif") && IsPickerImageName(L"d.gif") &&
+              IsPickerImageName(L"e.apng") && IsPickerImageName(L"f.mp4") &&
               !IsPickerImageName(L"png"),
-          "picture names match the old dialog's filter");
+          "wallpaper names accept pictures, animated pictures and videos");
     Check(!PickerShowsEntry(FILE_ATTRIBUTE_DIRECTORY, L"..", PickerMode::Folder) &&
               !PickerShowsEntry(FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_HIDDEN, L"h",
                                 PickerMode::Folder) &&

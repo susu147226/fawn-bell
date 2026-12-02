@@ -1091,10 +1091,13 @@ ID2D1Bitmap* WindowMaterial::SourceBitmap(const std::wstring& path) {
         ResetGpuResources();
         return nullptr;
     }
-    if (video_frame_) {
+    if (video_frame_ && video_path_ == path) {
         const FfmpegFrame& frame = *video_frame_;
         const UINT stride = frame.width * 4;
-        if (!video_bitmap_.get() || video_dc_ != dc) {
+        const D2D1_SIZE_U current = video_bitmap_.get() ? video_bitmap_->GetPixelSize()
+                                                         : D2D1::SizeU(0, 0);
+        if (!video_bitmap_.get() || video_dc_ != dc || current.width != frame.width ||
+            current.height != frame.height) {
             D2D1_BITMAP_PROPERTIES1 props{};
             props.pixelFormat = {DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED};
             props.dpiX = 96.0f;
@@ -1212,14 +1215,16 @@ bool WindowMaterial::PumpWallpaperAnimation() {
     return true;
 }
 
-void WindowMaterial::SetVideoFrame(std::shared_ptr<const FfmpegFrame> frame) {
+void WindowMaterial::SetVideoFrame(std::shared_ptr<const FfmpegFrame> frame, std::wstring path) {
     if (!frame || frame->width == 0 || frame->height == 0 || frame->pixels.empty()) return;
     video_frame_ = std::move(frame);
+    video_path_ = std::move(path);
     video_dirty_ = true;
 }
 
 void WindowMaterial::ClearVideoFrame() {
     video_frame_.reset();
+    video_path_.clear();
     video_bitmap_.reset();
     video_dc_ = nullptr;
     video_dirty_ = true;
@@ -1262,7 +1267,8 @@ ID2D1Bitmap* WindowMaterial::EnsureBlurred(ID2D1DeviceContext* dc, const D2D1_RE
 
     // An animated or video wallpaper bakes every frame: the cached blur would
     // otherwise freeze on the first frame.
-    const bool animated = (animated_ && animation_path_ == path) || video_frame_ != nullptr;
+    const bool animated =
+        (animated_ && animation_path_ == path) || (video_frame_ && video_path_ == path);
     if (!animated && blurred_.get() && blurred_dc_ == dc && blurred_path_ == path &&
         std::abs(blurred_px_ - blur_px) < 0.5f) {
         // Same resize tolerance as EnsureSampled: skip rebakes on every WM_SIZE tick.
@@ -1340,7 +1346,8 @@ ID2D1Bitmap* WindowMaterial::EnsureSampled(ID2D1DeviceContext* dc, const D2D1_RE
     const int sw = (std::max)(2, static_cast<int>(dw * scale + 0.5f));
     const int sh = (std::max)(2, static_cast<int>(dh * scale + 0.5f));
 
-    const bool animated = (animated_ && animation_path_ == path) || video_frame_ != nullptr;
+    const bool animated =
+        (animated_ && animation_path_ == path) || (video_frame_ && video_path_ == path);
     if (!animated && sampled_.get() && sampled_dc_ == dc && sampled_path_ == path &&
         sampled_effect_ == effect && sampled_dark_ == dark) {
         // Interactive resize can deliver a WM_SIZE for every pixel. Reusing

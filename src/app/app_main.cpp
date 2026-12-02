@@ -1774,7 +1774,7 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 const SIZE client_size{client.right - client.left, client.bottom - client.top};
                 app::SyncBackgroundVideo(hwnd, s->appPrefs.background_image, client_size);
                 if (auto frame = app::TickBackgroundVideo(hwnd)) {
-                    s->renderer.SetVideoFrame(std::move(frame));
+                    s->renderer.SetVideoFrame(std::move(frame), s->appPrefs.background_image);
                     g_uiTimerPacer.NoteActivity(now);
                     InvalidateRect(hwnd, nullptr, FALSE);
                 }

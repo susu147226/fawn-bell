@@ -5,6 +5,7 @@
 #include "../ui/ffmpeg_playback.h"
 
 #include <cwctype>
+#include <cstring>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -21,8 +22,58 @@ struct Player {
     bool failed = false;
 };
 
-std::mutex g_mutex;
-std::map<HWND, std::shared_ptr<Player>> g_players;
+// The probe runs detached; keep the registry alive through process exit so a
+// late probe never locks a destroyed mutex.
+std::mutex& PlayerMutex() {
+    static std::mutex* mutex = new std::mutex;
+    return *mutex;
+}
+
+std::map<HWND, std::shared_ptr<Player>>& Players() {
+    static auto* players = new std::map<HWND, std::shared_ptr<Player>>;
+    return *players;
+}
+
+std::wstring LowerExtension(std::wstring_view path);
+
+// Animated PNGs normally keep the .png extension, so the extension alone is
+// not enough; probe the file once per path and remember the answer.
+std::map<std::wstring, bool>& ApngCache() {
+    static auto* cache = new std::map<std::wstring, bool>;
+    return *cache;
+}
+
+bool IsApngContent(const std::wstring& path) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    unsigned char header[64 * 1024];
+    DWORD got = 0;
+    const BOOL read = ReadFile(file, header, sizeof(header), &got, nullptr);
+    CloseHandle(file);
+    static const unsigned char signature[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    if (!read || got < 8 || std::memcmp(header, signature, sizeof(signature)) != 0) return false;
+    // acTL must precede the first IDAT in a valid APNG.
+    for (DWORD i = 8; i + 4 <= got; ++i) {
+        if (std::memcmp(header + i, "acTL", 4) == 0) return true;
+        if (std::memcmp(header + i, "IDAT", 4) == 0) return false;
+    }
+    return false;
+}
+
+bool AnimatedBackgroundPath(const std::wstring& path) {
+    if (IsBackgroundVideoPath(path)) return true;
+    if (LowerExtension(path) != L".png") return false;
+    std::lock_guard lock(PlayerMutex());
+    auto& cache = ApngCache();
+    const auto it = cache.find(path);
+    if (it != cache.end()) return it->second;
+    const bool apng = IsApngContent(path);
+    if (cache.size() > 16) cache.clear();
+    cache[path] = apng;
+    return apng;
+}
 
 std::wstring LowerExtension(std::wstring_view path) {
     const size_t dot = path.find_last_of(L'.');
@@ -45,12 +96,12 @@ bool IsBackgroundVideoPath(const std::wstring& path) {
 
 void SyncBackgroundVideo(HWND window, const std::wstring& path, SIZE client) {
     if (!window) return;
-    if (!IsBackgroundVideoPath(path)) {
+    if (!AnimatedBackgroundPath(path)) {
         StopBackgroundVideo(window);
         return;
     }
-    std::lock_guard lock(g_mutex);
-    auto& player = g_players[window];
+    std::lock_guard lock(PlayerMutex());
+    auto& player = Players()[window];
     if (!player) player = std::make_shared<Player>();
     if (player->path != path) {
         player->path = path;
@@ -79,7 +130,7 @@ void SyncBackgroundVideo(HWND window, const std::wstring& path, SIZE client) {
         // filtered out by duration below only when the container reports one.
         const bool ok = ui::ProbeFfmpegMedia(ffmpeg, probe_path, *info) && info->video &&
                         (info->duration > 500000 || info->audio || info->fps > 0.5);
-        std::lock_guard lock(g_mutex);
+        std::lock_guard lock(PlayerMutex());
         probed->probing = false;
         if (ok) probed->info = std::move(info);
         else probed->failed = true;
@@ -87,9 +138,9 @@ void SyncBackgroundVideo(HWND window, const std::wstring& path, SIZE client) {
 }
 
 std::shared_ptr<const ui::FfmpegFrame> TickBackgroundVideo(HWND window) {
-    std::lock_guard lock(g_mutex);
-    const auto it = g_players.find(window);
-    if (it == g_players.end()) return nullptr;
+    std::lock_guard lock(PlayerMutex());
+    const auto it = Players().find(window);
+    if (it == Players().end()) return nullptr;
     const std::shared_ptr<Player>& player = it->second;
     if (!player || player->failed || !player->info) return nullptr;
     if (!player->playback) {
@@ -121,11 +172,11 @@ void StopBackgroundVideo(HWND window) {
     if (!window) return;
     std::shared_ptr<Player> removed;
     {
-        std::lock_guard lock(g_mutex);
-        const auto it = g_players.find(window);
-        if (it == g_players.end()) return;
+        std::lock_guard lock(PlayerMutex());
+        const auto it = Players().find(window);
+        if (it == Players().end()) return;
         removed = std::move(it->second);
-        g_players.erase(it);
+        Players().erase(it);
     }
 }
 

@@ -239,9 +239,17 @@ public:
         options_.show_hidden = spec.show_hidden;
         if (options_.filters.empty() && mode_ != PickerMode::Folder) {
             if (mode_ == PickerMode::Image) {
-                options_.filters = {{l10n::Pick(L"支持的图片", L"Supported images"), L"*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif"},
+                // The same mode picks the window wallpaper, which also accepts
+                // animated pictures and videos.
+                options_.filters = {
+                    {l10n::Pick(L"支持的背景 (*.jpg; *.png; *.gif; *.webp; *.apng; *.mp4; *.mkv; *.mov)",
+                                L"Supported backgrounds (*.jpg; *.png; *.gif; *.webp; *.apng; *.mp4; *.mkv; *.mov)"),
+                     L"*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif;*.gif;*.apng;*.mp4;*.m4v;*.mkv;*.mov;*.avi;*.wmv;*.webm;*.flv;*.mpg;*.mpeg;*.ts;*.mts;*.3gp;*.ogv;*.rmvb"},
                     {L"JPEG (*.jpg; *.jpeg; *.jfif)", L"*.jpg;*.jpeg;*.jfif"}, {L"PNG (*.png)", L"*.png"},
-                    {L"WebP (*.webp)", L"*.webp"}, {L"BMP (*.bmp)", L"*.bmp"}};
+                    {L"WebP (*.webp)", L"*.webp"}, {L"BMP (*.bmp)", L"*.bmp"},
+                    {l10n::Pick(L"GIF (*.gif)", L"GIF (*.gif)"), L"*.gif"},
+                    {l10n::Pick(L"视频 (*.mp4; *.mkv; *.mov; *.webm)", L"Videos (*.mp4; *.mkv; *.mov; *.webm)"),
+                     L"*.mp4;*.m4v;*.mkv;*.mov;*.avi;*.wmv;*.webm;*.flv;*.mpg;*.mpeg;*.ts;*.mts;*.3gp;*.ogv;*.rmvb"}};
             } else options_.filters = {{l10n::Pick(L"所有文件 (*.*)", L"All files (*.*)"), L"*.*"}};
         }
         options_.filter_index = options_.filters.empty() ? 0 : (std::min)(spec.filter_index, options_.filters.size() - 1);

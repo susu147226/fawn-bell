@@ -1831,8 +1831,8 @@ public:
     // An animated wallpaper (GIF/APNG) is due a repaint.
     bool PumpWallpaperAnimation() { return material_.PumpWallpaperAnimation(); }
     // Video wallpaper: hand the newest decoded frame to the material.
-    void SetVideoFrame(std::shared_ptr<const FfmpegFrame> frame) {
-        material_.SetVideoFrame(std::move(frame));
+    void SetVideoFrame(std::shared_ptr<const FfmpegFrame> frame, std::wstring path) {
+        material_.SetVideoFrame(std::move(frame), std::move(path));
     }
     void ClearVideoFrame() { material_.ClearVideoFrame(); }
 
