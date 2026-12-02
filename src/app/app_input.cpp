@@ -2740,7 +2740,13 @@ LRESULT HandleLButtonDown(AppState* s, HWND hwnd, UINT msg, WPARAM wParam, LPARA
             return 0;
         }
         if (hit.region == ui::HitTestResult::SettingsThumbCacheClear) {
+            // Drop the in-memory copies first: their files stay open while the
+            // grid shows them, and the user expects the visible thumbnails to
+            // be rebuilt, not just the disk cache to go away.
+            s->renderer.EvictThumbnails();
             ui::ThumbnailDiskCache::Shared().Clear();
+            s->notification_toast.Show(s->hwnd, l10n::Get(l10n::StringId::RefreshThumbnails),
+                                       l10n::Get(l10n::StringId::ThumbnailCacheRefreshed), false);
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
