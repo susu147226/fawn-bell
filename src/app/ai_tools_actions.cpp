@@ -6,6 +6,8 @@
 #include "ai_tools_actions.h"
 
 #include "ai_tools.h"
+#include "ai_tools_extra.h"
+#include "ai_write.h"
 #include "app_commands.h"
 #include "app_internal.h"
 #include "app_navigation.h"
@@ -34,10 +36,12 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cwchar>
 #include <cwctype>
 #include <iterator>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -67,6 +71,8 @@ enum class Kind {
     SelectClear,    // select.clear
     SelectItems,    // select.items {...}
     FileNewFolder,  // file.new_folder {name}
+    FindDuplicates, // file.find_duplicates {folders?, prefer?}
+    FileOrganize,   // file.organize {folder?, groups?/moves?}
     TagToggle,      // tag.toggle {tag}
     TagClear,       // tag.clear
     TagCreate,      // tag.create {name, color?}
@@ -331,6 +337,12 @@ const ActionRow kActions[] = {
     {"file.context_menu", L"打开右键菜单", L"Open the context menu", L"文件", L"",
      L"右键 菜单 context menu shell", Kind::Command, ShortcutCommand::None, CmdDetailsShellMenu,
      "view"},
+    {"file.find_duplicates", L"查找重复文件", L"Find duplicate files", L"文件",
+     L"{folders?, prefer?: oldest|newest}", L"重复 文件 副本 查重 duplicate",
+     Kind::FindDuplicates, ShortcutCommand::None, 0, "read"},
+    {"file.organize", L"按计划整理文件", L"Organize files by a plan", L"文件",
+     L"{folder?, groups?: [{name, items}], moves?: [{item, dest}]}",
+     L"整理 移动 分组 organize move", Kind::FileOrganize, ShortcutCommand::None, 0, "move"},
 
     // 比较
     {"compare.side_by_side", L"并排比较两个文件夹", L"Compare two folders side by side", L"文件", L"",
@@ -1212,6 +1224,104 @@ bool RunStep(AppState& s, const ActionRow& row, const json::Value& act, std::wst
         return true;
     case Kind::SelectItems: return RunSelectItems(s, act, error);
     case Kind::FileNewFolder: return RunFileNewFolder(s, act, error);
+    case Kind::FindDuplicates: {
+        json::Value args = act;
+        if (!args.find("folders")) {
+            const std::wstring folder = CurrentFolderPath(s);
+            if (folder.empty()) {
+                error = L"no folder to search";
+                return false;
+            }
+            json::Value folders = json::Value::Array();
+            folders.push(json::Utf8(folder));
+            args.set("folders", std::move(folders));
+        }
+        std::atomic<bool> cancelled{false};
+        app::ai::ToolOutcome out = app::ai::RunExtraTool("find_duplicates", args, cancelled);
+        if (!out.ok) {
+            error = json::Wide(out.message);
+            return false;
+        }
+        if (data) *data = std::move(out.data);
+        return true;
+    }
+    case Kind::FileOrganize: {
+        json::Value args = act;
+        if (!args.find("folder")) {
+            const std::wstring folder = CurrentFolderPath(s);
+            if (folder.empty()) {
+                error = L"no folder to organize";
+                return false;
+            }
+            args.set("folder", json::Utf8(folder));
+        }
+        // Pulse's {moves:[{item,dest}]} becomes Luling's {groups:[{name,items}]}.
+        if (const json::Value* moves = args.find("moves"); moves && moves->is_array()) {
+            std::map<std::wstring, std::vector<std::wstring>> by_dest;
+            for (const json::Value& move : moves->items()) {
+                const std::wstring item = json::Wide(move.get_string("item"));
+                const std::wstring dest = json::Wide(move.get_string("dest"));
+                if (item.empty() || dest.empty()) {
+                    error = L"every move needs item and dest";
+                    return false;
+                }
+                by_dest[dest].push_back(item);
+            }
+            json::Value groups = json::Value::Array();
+            for (const auto& [dest, items] : by_dest) {
+                json::Value group = json::Value::Object();
+                group.set("name", json::Utf8(dest));
+                json::Value list = json::Value::Array();
+                for (const std::wstring& item : items) list.push(json::Utf8(item));
+                group.set("items", std::move(list));
+                groups.push(std::move(group));
+            }
+            args.set("groups", std::move(groups));
+        }
+        app::ai::OrganizePlan plan;
+        std::string code, message;
+        if (!app::ai::ParseOrganizePlan(args, plan, code, message)) {
+            error = json::Wide(message);
+            return false;
+        }
+        FILETIME now{};
+        GetSystemTimeAsFileTime(&now);
+        const uint64_t group =
+            (static_cast<uint64_t>(now.dwHighDateTime) << 32) | now.dwLowDateTime;
+        const std::wstring label = l10n::Pick(L"鹿铃助手整理", L"Luling assistant organize");
+        size_t queued = 0;
+        for (const app::ai::OrganizeGroup& g : plan.groups) {
+            if (g.exists) continue;
+            ops::OpRequest req;
+            req.type = ops::OpType::CreateFolder;
+            req.sources.push_back(JoinLeaf(plan.folder, g.name));
+            req.undo_group = group;
+            req.undo_label = label;
+            s.ops.Submit(std::move(req));
+            ++queued;
+        }
+        for (const app::ai::OrganizeGroup& g : plan.groups) {
+            if (g.items.empty()) continue;
+            ops::OpRequest req;
+            req.type = ops::OpType::Move;
+            for (const std::wstring& name : g.items)
+                req.sources.push_back(JoinLeaf(plan.folder, name));
+            req.dest_dir = JoinLeaf(plan.folder, g.name);
+            req.collision_policy = ops::CollisionPolicy::KeepBoth;
+            req.undo_group = group;
+            req.undo_label = label;
+            s.ops.Submit(std::move(req));
+            ++queued;
+        }
+        if (data) {
+            data->set("ok", true);
+            data->set("folder", json::Utf8(plan.folder));
+            data->set("groups", static_cast<int64_t>(plan.groups.size()));
+            data->set("moved", static_cast<int64_t>(plan.total));
+            data->set("queued", static_cast<int64_t>(queued));
+        }
+        return true;
+    }
     case Kind::TagToggle: {
         const app::TagId id = ResolveTagArg(s, act);
         if (id.empty()) {
