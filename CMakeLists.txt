@@ -923,7 +923,7 @@ target_compile_definitions(luling_material_test PRIVATE
     LULING_WINDOW_MATERIAL_TESTING=1)
 target_link_libraries(luling_material_test PRIVATE
     d3d11 d2d1 dwrite dxgi dcomp dwmapi shcore ole32 windowscodecs user32 gdi32
-    comctl32 luling_localization)
+    comctl32 luling_localization webp webpdemux)
 luling_enable_lumatext(luling_material_test)
 
 add_executable(luling_search_history_test
@@ -1658,7 +1658,7 @@ add_executable(luling_explorer_takeover_test
     src/app/explorer_window_veil.cpp
     src/app/shell_window_plan.cpp
     src/app/shell_window_registry.cpp)
-target_link_libraries(luling_explorer_takeover_test PRIVATE ole32 oleaut32 shell32 shlwapi propsys uuid user32)
+target_link_libraries(luling_explorer_takeover_test PRIVATE ole32 oleaut32 shell32 shlwapi propsys uuid user32 dwmapi)
 target_link_libraries(luling_shell_tag_registry_test PRIVATE advapi32 shell32 shlwapi)
 add_executable(luling_shell_tag_actions_test src/bench/shell_tag_actions_test.cpp
     src/app/places.cpp src/app/tag_ads_sync.cpp src/fs/fs_enum.cpp src/ui/view_layout.cpp)
