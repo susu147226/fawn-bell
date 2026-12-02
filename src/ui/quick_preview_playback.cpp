@@ -189,13 +189,12 @@ D2D1_RECT_F QuickPreviewWindow::VideoFrameRect(const VideoPreview::State& state)
 }
 void QuickPreviewWindow::LayoutVideo(ID2D1DeviceContext* dc, const VideoPreview::State& state,
                                      bool show) {
-    const D2D1_RECT_F frame = VideoFrameRect(state);
-    // The ffmpeg picture is composed by this window, so the canvas the wheel
-    // magnifies is `frame` scaled by the zoom; the Media Foundation child cannot
-    // zoom, and stays on the fitted rect.
-    const D2D1_RECT_F canvas = state.ffmpeg ? VideoCanvasRect(state) : frame;
-    const RECT bounds{std::lround(frame.left), std::lround(frame.top), std::lround(frame.right),
-                      std::lround(frame.bottom)};
+    // The wheel magnifies `frame` for both decoders: the ffmpeg picture is
+    // drawn into the scaled canvas, and the Media Foundation child window takes
+    // the same scaled rectangle (the decoder stretches its frames to fit).
+    const D2D1_RECT_F canvas = VideoCanvasRect(state);
+    const RECT bounds{std::lround(canvas.left), std::lround(canvas.top), std::lround(canvas.right),
+                      std::lround(canvas.bottom)};
     const int radius = kVideoChrome ? static_cast<int>(std::lround(10.0f * scale_)) : 0;
     if (kVideoChrome && show && dc) {
         ComPtr<ID2D1SolidColorBrush> shadow;
@@ -318,13 +317,13 @@ bool QuickPreviewWindow::PlaybackHover(POINT point) {
     return AudioHover(point) || changed;
 }
 bool QuickPreviewWindow::PlaybackZoom(POINT point, float steps) {
-    // Only the ffmpeg path can magnify: it decodes at (canvas × zoom), so a
-    // bigger picture means more detail rather than a stretched frame. The Media
-    // Foundation path renders through a child window, which has no equivalent.
+    // Both decoders zoom now: the ffmpeg path decodes at (canvas × zoom), so a
+    // bigger picture shows more detail; the Media Foundation child is stretched
+    // by the same canvas, which still lets the wheel magnify and pan.
     if (!kVideoChrome || !video_.active()) return false;
     if (Contains(PlaybackLayout().volume, point)) return false;
     const auto state = video_.Snapshot();
-    if (!state.ffmpeg || !state.width || !state.height) return false;
+    if (!state.width || !state.height) return false;
     const float current = video_.zoom();
     const float next = std::clamp(current * std::pow(1.15f, steps), kMinVideoZoom, kMaxVideoZoom);
     if (std::fabs(next - current) < 0.001f) return false;
