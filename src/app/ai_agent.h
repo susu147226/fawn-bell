@@ -27,6 +27,8 @@ void AiAgentRetry(AppState& s);
 void AiAgentErrorAction(AppState& s, int block, int button);
 // The confirmation card's answer (organize_files): accept runs the moves.
 void AiAgentConfirm(AppState& s, bool accept);
+// The cleanup card's checkbox / 查看 click; part is a ui::AiPanelPart.
+void AiAgentCleanActivate(AppState& s, int part, int index);
 // 撤销 on a result card: puts the moved files back.
 void AiAgentUndoResult(AppState& s, int block);
 void AiAgentDestroy(AppState& s);

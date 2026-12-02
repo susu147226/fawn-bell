@@ -14,6 +14,7 @@
 #include "ai_tools_mcp.h"
 #include "ai_write.h"
 #include "app_internal.h"
+#include "app_navigation.h"
 #include "../ops/ops_manager.h"
 #include "../common/json_value.h"
 #include "../ui/ui_motion.h"
@@ -48,6 +49,7 @@ struct AiAgent {
         std::atomic<bool> done{false};
         std::atomic<bool> cancelled{false};
         app::ai::ToolOutcome out;
+        bool cleanup = false;   // find_cleanup: show the card instead of finishing
     };
     std::shared_ptr<Job> job;
 
@@ -92,6 +94,24 @@ struct AiAgent {
         bool permanent = false;
     };
     std::shared_ptr<DeleteJob> delete_job;
+
+    // find_cleanup: the suggestion card, its ticked rows and the confirm.
+    struct CleanItem {
+        std::wstring path;
+        uint64_t bytes = 0;
+        bool on = true;
+    };
+    struct CleanGroup {
+        std::wstring title, desc;
+        std::string kind;
+        std::vector<CleanItem> items;
+        bool default_on = true;
+        bool open = false;
+    };
+    bool awaiting_clean = false;
+    std::string clean_call_id;
+    uint32_t clean_block = 0;
+    std::vector<CleanGroup> clean;
 
     // organize_files: the card that waits for the user.
     bool awaiting = false;
@@ -744,6 +764,7 @@ void StartNextTool(AppState& s) {
 
     const std::wstring title = app::ai::ToolTitle(call.name);
     auto job = std::make_shared<AiAgent::Job>();
+    job->cleanup = call.name == "find_cleanup";
     if (app::ai::ToolNeedsUiThread(call.name)) {
         const bool reading = call.name == "get_state";
         AddStep(s, a, ui::AiIcon::Window, title, {},
@@ -901,6 +922,180 @@ void FinishTool(AppState& s, app::ai::ToolOutcome out) {
     ++a.call_index;
     Redraw(s);
     StartNextTool(s);
+}
+
+std::wstring LeafOf(const std::wstring& path) {
+    const size_t slash = path.find_last_of(L"\\/");
+    return slash == std::wstring::npos ? path : path.substr(slash + 1);
+}
+
+std::wstring ParentOf(const std::wstring& path) {
+    const size_t slash = path.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) return path;
+    if (slash == 2 && path.size() >= 3 && path[1] == L':') return path.substr(0, 3);
+    return path.substr(0, slash);
+}
+
+// GB with one decimal; the card draws the unit itself.
+std::wstring GbNumber(uint64_t bytes) {
+    wchar_t buf[32];
+    swprintf_s(buf, L"%.1f", static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0));
+    return buf;
+}
+
+std::wstring CleanDescription(const std::string& kind) {
+    if (kind == "installers") return Text(L"下载 · 对应的程序都已经装好了");
+    if (kind == "extracted") return Text(L"压缩包和解开的文件夹都还在");
+    if (kind == "copies") return Text(L"和原文件内容相同的副本");
+    if (kind == "temp") return Text(L"临时文件 · 超过一小时");
+    if (kind == "old_videos") return Text(L"很久没看的视频 · 100 MB 以上");
+    if (kind == "empty_folders") return Text(L"里面没有任何文件");
+    if (kind == "empty_files") return Text(L"大小为 0 的文件");
+    return {};
+}
+
+void CleanIconFor(const std::string& kind, ui::AiIcon& icon, ui::AiTint& tint) {
+    if (kind == "installers") {
+        icon = ui::AiIcon::Install;
+        tint = ui::AiTint::App;
+    } else if (kind == "extracted") {
+        icon = ui::AiIcon::Package;
+        tint = ui::AiTint::Archive;
+    } else if (kind == "copies") {
+        icon = ui::AiIcon::Copy;
+        tint = ui::AiTint::Image;
+    } else if (kind == "old_videos") {
+        icon = ui::AiIcon::Video;
+        tint = ui::AiTint::Video;
+    } else if (kind == "empty_folders") {
+        icon = ui::AiIcon::Folder;
+        tint = ui::AiTint::Neutral;
+    } else {
+        icon = ui::AiIcon::File;
+        tint = ui::AiTint::Neutral;
+    }
+}
+
+void CleanTotals(const AiAgent& a, size_t& files, uint64_t& bytes) {
+    files = 0;
+    bytes = 0;
+    for (const AiAgent::CleanGroup& g : a.clean)
+        for (const AiAgent::CleanItem& item : g.items)
+            if (item.on) {
+                ++files;
+                bytes += item.bytes;
+            }
+}
+
+void SyncCleanView(AppState& s, AiAgent& a) {
+    ui::AiBlockView* b = Find(s, a.clean_block);
+    if (!b) return;
+    ui::AiCleanView& cv = b->clean;
+    cv.rows.clear();
+    cv.unit_n = L"个";
+    cv.unit_gb = L"GB";
+    cv.sum_pre = Text(L"选中");
+    cv.sum_mid = L"个 ·";
+    cv.sum_unit = L"GB";
+    cv.safe = Text(L"移到回收站，可撤销");
+    cv.note = Text(L"不碰系统文件和程序目录。");
+    cv.keep = Text(L"留着");
+    const uint64_t now = Now();
+    for (AiAgent::CleanGroup& g : a.clean) {
+        ui::AiCleanRowView row;
+        CleanIconFor(g.kind, row.icon, row.tint);
+        row.title = g.title;
+        row.desc = g.desc;
+        row.link = g.items.empty() ? std::wstring() : Text(L"查看");
+        row.open = g.open;
+        uint64_t group_bytes = 0;
+        bool all_on = true;
+        for (const AiAgent::CleanItem& item : g.items) {
+            group_bytes += item.bytes;
+            all_on = all_on && item.on;
+        }
+        row.on = all_on;
+        row.count = std::to_wstring(g.items.size());
+        row.size = GbNumber(group_bytes);
+        row.in_ms = now;
+        const size_t shown = (std::min<size_t>)(g.items.size(), 10);
+        for (size_t i = 0; i < shown; ++i) {
+            const AiAgent::CleanItem& item = g.items[i];
+            ui::AiCleanFileView f;
+            f.name = LeafOf(item.path);
+            f.size = GbNumber(item.bytes);
+            f.on = item.on;
+            f.icon = ui::AiIcon::File;
+            f.tint = ui::AiTint::Neutral;
+            row.files.push_back(std::move(f));
+        }
+        if (g.items.size() > shown)
+            row.more = L"还有 " + std::to_wstring(g.items.size() - shown) + L" 个";
+        cv.rows.push_back(std::move(row));
+    }
+    size_t files = 0;
+    uint64_t bytes = 0;
+    CleanTotals(a, files, bytes);
+    cv.sum_n = std::to_wstring(files);
+    cv.sum_gb = GbNumber(bytes);
+    cv.sum_bump_ms = now;
+    b->meta = L"只读分析 · 已选 " + std::to_wstring(files) + L" 项";
+}
+
+// find_cleanup returned a suggestion: fold the tool step, show the card and
+// wait for the user's ticks and the confirm underneath it.
+void ShowCleanCard(AppState& s, app::ai::ToolOutcome out) {
+    AiAgent& a = Agent(s);
+    a.clean.clear();
+    if (const json::Value* groups = out.data.is_object() ? out.data.find("groups") : nullptr;
+        groups && groups->is_array()) {
+        for (const json::Value& g : groups->items()) {
+            AiAgent::CleanGroup cg;
+            cg.title = json::Wide(g.get_string("title"));
+            cg.kind = g.get_string("kind");
+            cg.desc = CleanDescription(cg.kind);
+            cg.default_on = g.get_bool("default_on", true);
+            if (const json::Value* items = g.find("items"); items && items->is_array()) {
+                for (const json::Value& item : items->items()) {
+                    const std::string path = item.get_string("path");
+                    if (path.empty()) continue;
+                    AiAgent::CleanItem ci;
+                    ci.path = json::Wide(path);
+                    int64_t bytes = 0;
+                    if (const json::Value* b = item.find("bytes"); b && b->get_int(bytes, 0))
+                        ci.bytes = static_cast<uint64_t>(bytes);
+                    ci.on = cg.default_on;
+                    cg.items.push_back(std::move(ci));
+                }
+            }
+            if (cg.items.empty()) continue;
+            a.clean.push_back(std::move(cg));
+        }
+    }
+    if (a.clean.empty()) {
+        FinishTool(s, std::move(out));
+        return;
+    }
+    FoldSteps(s, a);
+    ui::AiBlockView& b = Add(s, ui::AiBlockKind::Clean);
+    b.label = Text(L"清理建议");
+    a.clean_block = b.id;
+    SyncCleanView(s, a);
+    size_t files = 0;
+    uint64_t bytes = 0;
+    CleanTotals(a, files, bytes);
+    ui::AiBlockView& cf = Add(s, ui::AiBlockKind::Confirm);
+    cf.title = L"把 " + std::to_wstring(files) + L" 项移到回收站";
+    cf.sub = L"共 " + GbNumber(bytes) + L" GB；回收站里还能找回。";
+    cf.hint = Text(L"确认后可以在结果卡上点「撤销」。");
+    cf.hint_icon = ui::AiIcon::Undo;
+    cf.deny = Text(L"先不清理");
+    cf.accept = Text(L"移到回收站");
+    a.confirm_block = cf.id;
+    a.awaiting_clean = true;
+    a.clean_call_id = a.call_index < a.calls.size() ? a.calls[a.call_index].id : std::string();
+    SetChip(s, ui::StatusAiState::Waiting, L"等你确认");
+    Redraw(s);
 }
 
 // Every queued task finished: the result card (with 撤销), then the call
@@ -1094,6 +1289,77 @@ bool AiAgentBusy(const AppState& s) { return s.aiAssistant.busy; }
 
 void AiAgentConfirm(AppState& s, bool accept) {
     AiAgent& a = Agent(s);
+    if (a.awaiting_clean) {
+        if (!accept) {
+            a.awaiting_clean = false;
+            if (ui::AiBlockView* cf = Find(s, a.confirm_block)) {
+                cf->done = true;
+                cf->declined = true;
+                cf->title = Text(L"没有清理，什么都没动");
+            }
+            a.confirm_block = 0;
+            if (ui::AiBlockView* card = Find(s, a.clean_block)) card->collapsed = true;
+            a.clean.clear();
+            app::ai::ToolOutcome out;
+            out.ok = false;
+            out.code = "user_denied";
+            out.message = "The user declined the cleanup; nothing was moved. Do not offer it "
+                          "again unless they ask.";
+            FinishTool(s, std::move(out));
+            return;
+        }
+        std::vector<std::wstring> paths;
+        for (const AiAgent::CleanGroup& g : a.clean)
+            for (const AiAgent::CleanItem& item : g.items)
+                if (item.on) paths.push_back(item.path);
+        ui::AiBlockView* cf = Find(s, a.confirm_block);
+        a.confirm_block = 0;
+        a.awaiting_clean = false;
+        if (paths.empty()) {
+            if (cf) {
+                cf->done = true;
+                cf->declined = true;
+                cf->title = Text(L"没有勾选任何项目，未清理");
+            }
+            a.clean.clear();
+            app::ai::ToolOutcome out;
+            out.ok = true;
+            out.data = json::Value::Object();
+            out.data.set("deleted", 0);
+            FinishTool(s, std::move(out));
+            return;
+        }
+        if (cf) cf->done = true;
+        if (cf) cf->title = L"正在清理 " + std::to_wstring(paths.size()) + L" 项";
+        auto plan = std::make_shared<app::ai::DeletePlan>();
+        plan->label = Text(L"清理建议");
+        plan->paths = paths;
+        FILETIME now{};
+        GetSystemTimeAsFileTime(&now);
+        const uint64_t group =
+            (static_cast<uint64_t>(now.dwHighDateTime) << 32) | now.dwLowDateTime;
+        ops::OpRequest req;
+        req.type = ops::OpType::RecycleDelete;
+        req.sources = paths;
+        req.undo_group = group;
+        req.undo_label = Text(L"鹿铃清理");
+        auto job = std::make_shared<AiAgent::DeleteJob>();
+        job->group = group;
+        job->total = paths.size();
+        job->permanent = false;
+        job->tasks.push_back(s.ops.Submit(std::move(req)));
+        AddStep(s, a, ui::AiIcon::Trash, Text(L"清理文件"), plan->label,
+                Text(L"正在移到回收站…"));
+        job->step_block = a.steps_id;
+        a.delete_job = job;
+        a.del = plan;
+        a.delete_call_id = a.clean_call_id;
+        a.clean.clear();
+        SetChip(s, ui::StatusAiState::Busy, L"正在清理", 0.0f);
+        ArmPump(s, true);
+        Redraw(s);
+        return;
+    }
     if (a.awaiting_delete && a.del) {
         if (!accept) {
             a.awaiting_delete = false;
@@ -1250,6 +1516,39 @@ void AiAgentConfirm(AppState& s, bool accept) {
     a.organ = job;
     SetChip(s, ui::StatusAiState::Busy, L"正在整理", 0.0f);
     ArmPump(s, true);
+    Redraw(s);
+}
+
+// The cleanup card's checkboxes and 查看 rows.
+void AiAgentCleanActivate(AppState& s, int part, int index) {
+    AiAgent& a = Agent(s);
+    if (!a.awaiting_clean || a.clean.empty()) return;
+    const auto kind = static_cast<ui::AiPanelPart>(part);
+    const bool file = kind == ui::AiPanelPart::CleanFile;
+    const int row_key = file ? index / 32 : index;
+    const int block = row_key / 32;
+    const int row = row_key % 32;
+    const int f = file ? index % 32 : -1;
+    if (block < 0 || block >= static_cast<int>(s.aiAssistant.blocks.size())) return;
+    if (s.aiAssistant.blocks[static_cast<size_t>(block)].id != a.clean_block) return;
+    if (row < 0 || row >= static_cast<int>(a.clean.size())) return;
+    AiAgent::CleanGroup& g = a.clean[static_cast<size_t>(row)];
+    if (kind == ui::AiPanelPart::CleanCheck) {
+        bool all = true;
+        for (const AiAgent::CleanItem& item : g.items) all = all && item.on;
+        for (AiAgent::CleanItem& item : g.items) item.on = !all;
+    } else if (kind == ui::AiPanelPart::CleanFile) {
+        if (f < 0 || f >= static_cast<int>(g.items.size())) return;
+        AiAgent::CleanItem& item = g.items[static_cast<size_t>(f)];
+        item.on = !item.on;
+    } else if (kind == ui::AiPanelPart::CleanLink) {
+        if (g.items.empty()) return;
+        g.open = !g.open;
+        if (g.open) NavigateTo(s, ParentOf(g.items.front().path));
+    } else {
+        return;
+    }
+    SyncCleanView(s, a);
     Redraw(s);
 }
 
@@ -1425,6 +1724,12 @@ void AiAgentPump(AppState& s) {
     if (a.job) {
         if (a.job->done.load(std::memory_order_acquire)) {
             app::ai::ToolOutcome out = std::move(a.job->out);
+            const bool cleanup = a.job->cleanup;
+            if (cleanup && out.ok) {
+                a.job.reset();
+                ShowCleanCard(s, std::move(out));
+                return;
+            }
             FinishTool(s, std::move(out));
         }
         return;
@@ -1529,6 +1834,16 @@ void AiAgentStop(AppState& s) {
             }
         }
         a.organ.reset();
+    }
+    if (a.awaiting_clean) {
+        if (ui::AiBlockView* cf = Find(s, a.confirm_block)) {
+            cf->done = true;
+            cf->declined = true;
+            cf->title = L"已停止，什么都没动";
+        }
+        a.awaiting_clean = false;
+        a.confirm_block = 0;
+        a.clean.clear();
     }
     if (a.awaiting_delete) {
         if (ui::AiBlockView* cf = Find(s, a.confirm_block)) {
@@ -1712,6 +2027,8 @@ void AiAgentDestroy(AppState& s) {
         s.aiAssistant.agent->rename_job.reset();
         s.aiAssistant.agent->del.reset();
         s.aiAssistant.agent->delete_job.reset();
+        s.aiAssistant.agent->clean.clear();
+        s.aiAssistant.agent->awaiting_clean = false;
     }
     ArmPump(s, false);
 }

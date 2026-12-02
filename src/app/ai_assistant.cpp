@@ -479,6 +479,18 @@ void Activate(AppState& s, const AiPanelHit& hit) {
     case AiPanelPart::ConfirmDeny:
         AiAgentConfirm(s, false);
         break;
+    case AiPanelPart::CleanToggle:
+        if (hit.index >= 0 && hit.index < static_cast<int>(s.aiAssistant.blocks.size())) {
+            auto& block = s.aiAssistant.blocks[static_cast<size_t>(hit.index)];
+            block.collapsed = !block.collapsed;
+            Redraw(s);
+        }
+        break;
+    case AiPanelPart::CleanCheck:
+    case AiPanelPart::CleanLink:
+    case AiPanelPart::CleanFile:
+        AiAgentCleanActivate(s, static_cast<int>(hit.part), hit.index);
+        break;
     case AiPanelPart::ResultUndo:
         AiAgentUndoResult(s, hit.index);
         break;
