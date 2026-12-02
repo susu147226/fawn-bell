@@ -11,6 +11,7 @@
 #include "ai_peek.h"
 #include "ai_rename.h"
 #include "ai_tools.h"
+#include "ai_tools_mcp.h"
 #include "ai_write.h"
 #include "app_internal.h"
 #include "../ops/ops_manager.h"
@@ -1283,6 +1284,9 @@ void AiAgentSend(AppState& s, const std::wstring& prompt) {
     AiAssistantState& as = s.aiAssistant;
     AiAgent& a = Agent(s);
     if (as.busy) return;
+    // External MCP tools are re-discovered in the background when the server
+    // list changed; this turn keeps the tools it was offered with.
+    app::ai::EnsureExternalMcpDiscovered();
 
     Add(s, ui::AiBlockKind::User).text = prompt;
     a.last_prompt = prompt;

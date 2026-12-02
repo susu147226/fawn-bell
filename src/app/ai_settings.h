@@ -49,6 +49,17 @@ struct VoicePrefs {
     bool IsDefault() const { return service.empty() && base_url.empty() && model.empty() && pause == 1 && mic.empty(); }
 };
 
+// An external MCP server the assistant may use ("mcp_servers" in ai.json):
+// the tools it advertises are offered to the model as mcp__<server>__<tool>.
+struct ExternalMcpServer {
+    std::string name;                // short identifier (alphanumeric / '_' / '-')
+    std::string transport = "stdio"; // "stdio" | "http"
+    std::string command;             // executable for stdio
+    std::vector<std::string> args;   // arguments for stdio
+    std::string url;                 // endpoint URL for http
+    bool enabled = true;
+};
+
 // 鹿铃助手 (ai_assistant.h): where its panel sits and the model last used.
 struct AssistantPrefs {
     bool floating = false;                    // "dock": "docked" | "floating"
@@ -57,6 +68,7 @@ struct AssistantPrefs {
     std::string provider;                     // the service picked in Settings > AI 助手 (ai_providers.h); empty: none picked yet
     std::string base_url;                     // 管理连接 · 高级; empty: https://api.deepseek.com
     VoicePrefs voice;                         // "voice": {...}
+    std::vector<ExternalMcpServer> mcp_servers;  // "mcp_servers": [...]
 };
 
 // What AI apps (MCP) may do in Luling (P5, 设置 › 增强包 › AI 与 MCP › AI

@@ -22,8 +22,9 @@ struct ToolOutcome {
     std::string message;         // failure: one line for the model
 };
 
-// The "tools" array sent with every request.
-const json::Value& Tools();
+// The "tools" array sent with every request: the built-in ones plus the
+// tools the configured external MCP servers advertise right now.
+json::Value Tools();
 // An absolute path, a drive (D:) or a known folder name ("Downloads", "下载").
 bool ResolveFolderPath(const std::wstring& raw, std::wstring& out);
 // The step card's words for a call ("读取文件夹", "查看当前窗口").

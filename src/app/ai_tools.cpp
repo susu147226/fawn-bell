@@ -2,6 +2,7 @@
 #include "ai_tools.h"
 #include "ai_tools_extra.h"
 #include "ai_tools_memory.h"
+#include "ai_tools_mcp.h"
 #include "ai_tools_read.h"
 #include "ai_tools_task.h"
 
@@ -565,7 +566,12 @@ const json::Value& BuildTools() {
 
 } // namespace
 
-const json::Value& Tools() { return BuildTools(); }
+json::Value Tools() {
+    json::Value tools = BuildTools();
+    const json::Value external = ExternalMcpToolsForRequest();
+    for (const json::Value& tool : external.items()) tools.push(tool);
+    return tools;
+}
 
 std::wstring ToolTitle(const std::string& name) {
     if (name == "get_state") return L"查看当前窗口";
@@ -595,6 +601,7 @@ std::wstring ToolTitle(const std::string& name) {
     if (name == "web_search") return L"网络搜索";
     if (name == "fetch_url") return L"读取网页";
     if (name == "run_task") return L"整理任务";
+    if (IsMcpToolName(name)) return L"外部工具";
     return L"执行工具";
 }
 
@@ -616,6 +623,7 @@ ToolOutcome RunToolOnWorker(AppState& s, const std::string& name, const json::Va
         return RunExtraTool(name, args, cancelled);
     if (name == "manage_memory" || name == "manage_workflows") return RunMemoryTool(name, args);
     if (name == "run_task") return RunTaskTool(s, args, cancelled);
+    if (IsMcpToolName(name)) return RunMcpTool(s, name, args, cancelled);
     if (name != "list_folder") {
         out.code = "unknown_tool";
         out.message = "This version does not have that tool.";
