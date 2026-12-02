@@ -9,25 +9,31 @@
 #include "app_commands.h"
 #include "app_internal.h"
 #include "app_navigation.h"
+#include "app_ops_ui.h"
 #include "app_runtime.h"
 #include "app_shortcuts.h"
 #include "context_menu.h"
 #include "entry_group.h"
 #include "favorites_bar.h"
 #include "pane_detach.h"
+#include "places.h"
+#include "shell_verbs.h"
 #include "shortcut_map.h"
 #include "vertical_tabs.h"
 #include "window_factory.h"
+#include "window_manager_ui.h"
 #include "window_merge.h"
 #include "window_overview_ui.h"
 #include "../common/json_value.h"
 #include "../common/localization.h"
 #include "../fs/fs_enum.h"
+#include "../index/filename_pinyin.h"
 #include "../ops/ops_manager.h"
 
 #include <windows.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cwchar>
 #include <cwctype>
 #include <iterator>
@@ -60,6 +66,33 @@ enum class Kind {
     SelectClear,    // select.clear
     SelectItems,    // select.items {...}
     FileNewFolder,  // file.new_folder {name}
+    TagToggle,      // tag.toggle {tag}
+    TagClear,       // tag.clear
+    TagCreate,      // tag.create {name, color?}
+    TagEdit,        // tag.edit {tag, name?, color?, group?}
+    TagDelete,      // tag.delete {tag}
+    TagGroup,       // tag.group {tag, group}
+    FavAdd,         // fav.add {path?}
+    QuickAccessPin, // quick_access.pin {path?, pinned?}
+    RecentRemove,   // recent.remove {path?}
+    TrayAdd,        // tray.add
+    TrayRemove,     // tray.remove {batch?}
+    TraySendTo,     // tray.send_to {dir, move?}
+    TrayCompare,    // tray.compare
+    TrayTextDiff,   // tray.text_diff
+    TrayFindStale,  // tray.find_stale
+    WindowClose,    // window.close
+    WindowMaximize, // window.maximize
+    WindowArrange,  // window.arrange {arrangement, all_monitors?}
+    WindowActivate, // window.activate {window}
+    PaneFocus,      // pane.focus {pane?}
+    PaneMarkTarget, // pane.mark_target
+    PreviewStep,    // preview.step {direction}
+    SelectPattern,  // select.pattern {pattern, mode?}
+    KeymapRead,     // keymap.read {command?}
+    KeymapSet,      // keymap.set {command, key}
+    ShellVerbs,     // shell.verbs {path?, ext?}
+    ShellRunVerb,   // shell.run_verb {path, verb}
 };
 
 struct ActionRow {
@@ -87,10 +120,36 @@ const ActionRow kActions[] = {
      Kind::WindowMerge, ShortcutCommand::None, 0, "view"},
     {"window.overview", L"窗口总览", L"Window overview", L"窗口", L"",
      L"窗口 总览 概览 切换 overview all windows", Kind::WindowOverview, ShortcutCommand::None, 0, "view"},
+    {"window.close", L"关闭窗口", L"Close the window", L"窗口", L"",
+     L"关闭 窗口 close window", Kind::WindowClose, ShortcutCommand::None, 0, "view"},
+    {"window.maximize", L"最大化/还原窗口", L"Maximize or restore the window", L"窗口", L"",
+     L"最大化 还原 窗口 maximize restore", Kind::WindowMaximize, ShortcutCommand::None, 0, "view"},
+    {"window.reopen", L"重新打开关闭的窗口", L"Reopen the closed window", L"窗口", L"",
+     L"重新 打开 关闭 恢复 reopen closed window", Kind::Command, ShortcutCommand::ReopenClosed,
+     0, "view"},
+    {"window.activate", L"切换到窗口", L"Switch to a window", L"窗口", L"{window: index}",
+     L"切换 激活 窗口 activate switch window", Kind::WindowActivate, ShortcutCommand::None, 0, "view"},
+    {"window.arrange", L"排列窗口", L"Arrange the windows", L"窗口",
+     L"{arrangement: side_by_side|stacked|columns|tile|primary_secondary|cascade|primary_right|primary_top, all_monitors?}",
+     L"排列 窗口 并排 叠放 arrange tile cascade", Kind::WindowArrange, ShortcutCommand::None, 0, "view"},
 
     // 导航
     {"nav.go", L"转到文件夹", L"Go to a folder", L"导航", L"{path, pane?}",
      L"跳转 打开 路径 文件夹 navigate open folder", Kind::NavGo, ShortcutCommand::None, 0, "view"},
+    {"nav.open", L"打开选中项", L"Open the selection", L"导航", L"",
+     L"打开 运行 选中 open run selection", Kind::Command, ShortcutCommand::Open, 0, "view"},
+    {"nav.open_in_new_tab", L"在新标签页打开", L"Open in a new tab", L"导航", L"",
+     L"打开 新标签 open new tab", Kind::Command, ShortcutCommand::None, CmdOpenInNewTab, "view"},
+    {"nav.reveal", L"在所在文件夹中显示", L"Reveal in the containing folder", L"导航", L"",
+     L"显示 定位 所在 文件夹 reveal locate", Kind::Command, ShortcutCommand::None, CmdOpenPath, "view"},
+    {"nav.recent_changes", L"最近更改", L"Recent changes", L"导航", L"",
+     L"最近 更改 变化 recent changes", Kind::Command, ShortcutCommand::None, CmdViewRecentChanges, "view"},
+    {"nav.recycle_bin", L"打开回收站", L"Open the Recycle Bin", L"导航", L"",
+     L"回收站 恢复 recycle bin restore", Kind::Command, ShortcutCommand::None, CmdOpenRecycle, "view"},
+    {"recycle.restore", L"恢复回收站选中项", L"Restore the selected items", L"回收站", L"",
+     L"回收站 恢复 restore recycle", Kind::Command, ShortcutCommand::None, CmdRestoreRecycle, "move"},
+    {"recycle.empty", L"清空回收站", L"Empty the Recycle Bin", L"回收站", L"",
+     L"回收站 清空 empty recycle", Kind::Command, ShortcutCommand::None, CmdEmptyRecycle, "delete"},
     {"nav.back", L"后退", L"Back", L"导航", L"", L"上一页 历史 返回 back history",
      Kind::Command, ShortcutCommand::Back, 0, "view"},
     {"nav.forward", L"前进", L"Forward", L"导航", L"", L"下一页 历史 往前 forward history",
@@ -109,12 +168,24 @@ const ActionRow kActions[] = {
      Kind::TabNew, ShortcutCommand::None, 0, "view"},
     {"tab.close", L"关闭标签页", L"Close tab", L"标签页", L"", L"标签 关闭 close tab",
      Kind::Command, ShortcutCommand::CloseTab, 0, "view"},
+    {"tab.close_others", L"关闭其他标签页", L"Close other tabs", L"标签页", L"",
+     L"标签 关闭 其他 close others", Kind::Command, ShortcutCommand::None, CmdTabCloseOthers, "view"},
+    {"tab.duplicate", L"复制标签页", L"Duplicate the tab", L"标签页", L"",
+     L"标签 复制 duplicate tab", Kind::Command, ShortcutCommand::None, CmdTabDuplicate, "view"},
+    {"tab.pin", L"固定/取消固定标签页", L"Pin or unpin the tab", L"标签页", L"",
+     L"标签 固定 pin tab", Kind::Command, ShortcutCommand::None, CmdTabPin, "view"},
+    {"tab.rename", L"重命名标签页", L"Rename the tab", L"标签页", L"",
+     L"标签 重命名 rename tab", Kind::Command, ShortcutCommand::None, CmdTabRename, "view"},
     {"tab.activate", L"切换标签页", L"Switch to a tab", L"标签页", L"{tab: index or title}",
      L"标签 切换 激活 tab switch activate", Kind::TabActivate, ShortcutCommand::None, 0, "view"},
     {"tab.to_window", L"把标签页移到新窗口", L"Move the tab to a new window", L"标签页", L"",
      L"标签 新窗口 移动 tab new window move", Kind::TabToWindow, ShortcutCommand::None, 0, "view"},
     {"pane.to_window", L"把窗格移到新窗口", L"Move a pane to a new window", L"窗口", L"{pane}",
      L"窗格 分屏 新窗口 pane new window detach", Kind::PaneToWindow, ShortcutCommand::None, 0, "view"},
+    {"pane.focus", L"切换焦点窗格", L"Focus a pane", L"窗口", L"{pane?}",
+     L"窗格 焦点 切换 focus pane", Kind::PaneFocus, ShortcutCommand::None, 0, "view"},
+    {"pane.mark_target", L"标记目标窗格", L"Mark the target pane", L"窗口", L"",
+     L"窗格 目标 标记 target pane mark", Kind::PaneMarkTarget, ShortcutCommand::None, 0, "view"},
 
     // 视图
     {"view.mode", L"切换视图模式", L"Change the view mode", L"视图",
@@ -129,6 +200,17 @@ const ActionRow kActions[] = {
      L"分组 名称 日期 类型 大小 标签 位置 group by", Kind::ViewGroup, ShortcutCommand::None, 0, "view"},
     {"view.folders", L"文件夹置顶方式", L"Where folders sort", L"视图", L"{order: top|follow|mixed}",
      L"文件夹 置顶 跟随 混排 folders first", Kind::ViewFolders, ShortcutCommand::None, 0, "view"},
+    {"view.wall", L"照片墙", L"Photo wall", L"视图", L"",
+     L"照片墙 图片网格 photo wall grid", Kind::Command, ShortcutCommand::None, CmdViewWall, "view"},
+    {"view.columns", L"列布局", L"Column layout", L"视图", L"",
+     L"列 布局 分栏 columns layout", Kind::Command, ShortcutCommand::None, CmdColumnLayout, "view"},
+    {"view.apply_all", L"应用到所有文件夹", L"Apply this view to all folders", L"视图", L"",
+     L"应用 所有 文件夹 默认 view default all folders", Kind::Command, ShortcutCommand::None,
+     CmdApplyViewToAllFolders, "view"},
+    {"view.filter", L"过滤", L"Filter", L"视图", L"",
+     L"过滤 筛选 filter", Kind::Command, ShortcutCommand::Filter, 0, "view"},
+    {"view.compare", L"开/关窗格比较", L"Toggle pane compare", L"视图", L"",
+     L"比较 窗格 compare pane", Kind::Command, ShortcutCommand::None, CmdCompareToggle, "view"},
 
     // 面板
     {"sidebar.toggle", L"显示/隐藏侧边栏", L"Show or hide the sidebar", L"面板", L"{show?}",
@@ -139,12 +221,56 @@ const ActionRow kActions[] = {
      L"详细信息 预览面板 details pane", Kind::DetailsToggle, ShortcutCommand::None, 0, "view"},
     {"panel.recent_changes", L"最近更改", L"Recent changes", L"面板", L"",
      L"最近 更改 变化 recent changes", Kind::Command, ShortcutCommand::None, CmdViewRecentChanges, "view"},
+    {"tag.panel", L"标签面板", L"Tag panel", L"面板", L"", L"标签 面板 tag panel",
+     Kind::Command, ShortcutCommand::None, CmdTags, "view"},
+    {"tag.toggle", L"切换标签", L"Toggle a tag", L"标签", L"{tag}",
+     L"标签 切换 标记 tag toggle", Kind::TagToggle, ShortcutCommand::None, 0, "organize"},
+    {"tag.clear", L"清除选中项的标签", L"Clear tags on the selection", L"标签", L"",
+     L"标签 清除 移除 clear tags", Kind::TagClear, ShortcutCommand::None, 0, "organize"},
+    {"tag.create", L"新建标签", L"Create a tag", L"标签", L"{name, color?: #RRGGBB}",
+     L"标签 新建 创建 create tag", Kind::TagCreate, ShortcutCommand::None, 0, "organize"},
+    {"tag.edit", L"编辑标签", L"Edit a tag", L"标签", L"{tag, name?, color?, group?}",
+     L"标签 编辑 重命名 颜色 分组 edit tag", Kind::TagEdit, ShortcutCommand::None, 0, "organize"},
+    {"tag.delete", L"删除标签", L"Delete a tag", L"标签", L"{tag}",
+     L"标签 删除 delete tag", Kind::TagDelete, ShortcutCommand::None, 0, "organize"},
+    {"tag.group", L"设置标签分组", L"Set the tag group", L"标签", L"{tag, group}",
+     L"标签 分组 组 group tag", Kind::TagGroup, ShortcutCommand::None, 0, "organize"},
+    {"fav.add", L"添加到快速访问", L"Add to Quick Access", L"面板", L"",
+     L"收藏 快速访问 钉住 添加 favorite quick access pin", Kind::Command, ShortcutCommand::None,
+     CmdPinQuickAccess, "organize"},
+    {"quick_access.pin", L"固定到快速访问", L"Pin to Quick Access", L"面板", L"",
+     L"快速访问 钉住 pin quick access", Kind::Command, ShortcutCommand::None, CmdPinQuickAccess,
+     "organize"},
+    {"recent.remove", L"从最近使用中移除", L"Remove from recent", L"面板", L"",
+     L"最近 移除 remove recent", Kind::Command, ShortcutCommand::None, CmdRemoveRecent, "organize"},
+    {"workspace.pin", L"固定工作区分区", L"Pin the workspace section", L"面板", L"",
+     L"工作区 固定 workspace pin", Kind::Command, ShortcutCommand::None, CmdPinWorkspace, "organize"},
+
+    // 暂存托盘
+    {"tray.add", L"加入暂存托盘", L"Add to the staging tray", L"暂存托盘", L"",
+     L"暂存 托盘 收集 stage tray add", Kind::TrayAdd, ShortcutCommand::None, 0, "organize"},
+    {"tray.remove", L"移出暂存托盘", L"Remove from the staging tray", L"暂存托盘", L"{batch?}",
+     L"暂存 托盘 移出 移除 tray remove", Kind::TrayRemove, ShortcutCommand::None, 0, "organize"},
+    {"tray.send_to", L"发送暂存项到文件夹", L"Send staged items to a folder", L"暂存托盘",
+     L"{dir, move?}", L"暂存 托盘 发送 移动 tray send to", Kind::TraySendTo, ShortcutCommand::None,
+     0, "move"},
+    {"tray.compare", L"比较暂存项", L"Compare staged items", L"暂存托盘", L"",
+     L"暂存 托盘 比较 compare tray", Kind::TrayCompare, ShortcutCommand::None, 0, "read"},
+    {"tray.text_diff", L"文本对比", L"Text diff", L"暂存托盘", L"",
+     L"暂存 托盘 文本 对比 diff text", Kind::TrayTextDiff, ShortcutCommand::None, 0, "view"},
+    {"tray.find_stale", L"查找失效暂存项", L"Find stale staged items", L"暂存托盘", L"",
+     L"暂存 托盘 失效 过期 stale tray", Kind::TrayFindStale, ShortcutCommand::None, 0, "view"},
 
     // 选择
     {"select.all", L"全选", L"Select all", L"选择", L"", L"全选 选择全部 select all", Kind::SelectAll,
      ShortcutCommand::None, 0, "view"},
     {"select.clear", L"取消选择", L"Clear the selection", L"选择", L"", L"取消 清除 选择 clear selection",
      Kind::SelectClear, ShortcutCommand::None, 0, "view"},
+    {"select.invert", L"反选", L"Invert the selection", L"选择", L"", L"反选 反转 选择 invert selection",
+     Kind::Command, ShortcutCommand::None, CmdInvertSelection, "view"},
+    {"select.pattern", L"按通配符选择", L"Select by wildcard", L"选择", L"{pattern, mode?: replace|add|remove}",
+     L"选择 通配符 模式 扩展名 wildcard pattern", Kind::SelectPattern, ShortcutCommand::None, 0,
+     "view"},
     {"select.items", L"按条件选择", L"Select items by rules", L"选择",
      L"{name, extensions, type: folder|document|image|video|audio|archive|code, modified, size, items, mode: replace|add|remove}",
      L"选择 筛选 通配 扩展名 类型 日期 大小 select filter items", Kind::SelectItems, ShortcutCommand::None,
@@ -161,6 +287,46 @@ const ActionRow kActions[] = {
      ShortcutCommand::Copy, 0, "view"},
     {"clip.cut", L"剪切", L"Cut", L"编辑", L"", L"剪切 剪贴板 cut clipboard", Kind::Command,
      ShortcutCommand::Cut, 0, "view"},
+
+    // 文件操作（Pulse ids）
+    {"file.copy", L"复制", L"Copy", L"文件", L"", L"复制 剪贴板 copy clipboard",
+     Kind::Command, ShortcutCommand::Copy, 0, "organize"},
+    {"file.cut", L"剪切", L"Cut", L"文件", L"", L"剪切 剪贴板 cut clipboard",
+     Kind::Command, ShortcutCommand::Cut, 0, "organize"},
+    {"file.paste", L"粘贴", L"Paste", L"文件", L"", L"粘贴 剪贴板 paste clipboard",
+     Kind::Command, ShortcutCommand::Paste, 0, "move"},
+    {"file.copy_path", L"复制路径", L"Copy the path", L"文件", L"", L"复制 路径 copy path",
+     Kind::Command, ShortcutCommand::CopyPath, 0, "organize"},
+    {"file.new_file", L"新建文件", L"New file", L"文件", L"",
+     L"新建 文件 文本 new file text", Kind::Command, ShortcutCommand::None, CmdNewTextFile, "create"},
+    {"file.copy_to", L"复制到目标窗格", L"Copy to the target pane", L"文件", L"",
+     L"复制 目标 窗格 copy to target pane", Kind::Command, ShortcutCommand::None, CmdCopyToTarget,
+     "move"},
+    {"file.move_to", L"移动到目标窗格", L"Move to the target pane", L"文件", L"",
+     L"移动 目标 窗格 move to target pane", Kind::Command, ShortcutCommand::None, CmdMoveToTarget,
+     "move"},
+    {"file.delete_permanent", L"永久删除", L"Delete permanently", L"文件", L"",
+     L"永久 删除 彻底 delete permanent", Kind::Command, ShortcutCommand::DeletePermanent, 0, "delete"},
+    {"file.recycle", L"删除到回收站", L"Delete to the Recycle Bin", L"文件", L"",
+     L"删除 回收站 delete recycle", Kind::Command, ShortcutCommand::Delete, 0, "delete"},
+    {"file.batch_rename", L"批量重命名", L"Batch rename", L"文件", L"",
+     L"批量 重命名 batch rename", Kind::Command, ShortcutCommand::None, CmdBatchRename, "view"},
+    {"file.group_into_folder", L"合并到文件夹", L"Group into a folder", L"文件", L"",
+     L"合并 文件夹 group into folder", Kind::Command, ShortcutCommand::None, CmdGroupIntoFolder, "move"},
+    {"file.dissolve", L"解散文件夹", L"Dissolve the folder", L"文件", L"",
+     L"解散 文件夹 dissolve folder", Kind::Command, ShortcutCommand::None, CmdDissolveFolder, "move"},
+    {"file.zip", L"压缩为 ZIP", L"Compress to ZIP", L"文件", L"",
+     L"压缩 zip 打包 compress archive", Kind::Command, ShortcutCommand::None, CmdCompressZip, "create"},
+    {"file.compute_size", L"计算文件夹大小", L"Compute folder size", L"文件", L"",
+     L"计算 大小 文件夹 size compute", Kind::Command, ShortcutCommand::None, CmdDetailsComputeSize,
+     "read"},
+    {"file.properties", L"属性", L"Properties", L"文件", L"", L"属性 properties",
+     Kind::Command, ShortcutCommand::Properties, 0, "view"},
+    {"file.terminal", L"在终端中打开", L"Open in a terminal", L"文件", L"",
+     L"终端 命令行 terminal shell", Kind::Command, ShortcutCommand::None, CmdOpenTerminal, "view"},
+    {"file.context_menu", L"打开右键菜单", L"Open the context menu", L"文件", L"",
+     L"右键 菜单 context menu shell", Kind::Command, ShortcutCommand::None, CmdDetailsShellMenu,
+     "view"},
 
     // 比较
     {"compare.side_by_side", L"并排比较两个文件夹", L"Compare two folders side by side", L"文件", L"",
@@ -195,6 +361,55 @@ const ActionRow kActions[] = {
      Kind::Command, ShortcutCommand::None, CmdSettings, "view"},
     {"tool.shortcut_help", L"快捷键说明", L"Keyboard shortcuts", L"工具", L"",
      L"快捷键 帮助 shortcuts help", Kind::Command, ShortcutCommand::None, CmdShortcutHelp, "view"},
+
+    // 应用、设置与搜索（Pulse ids）
+    {"app.settings_page", L"打开设置", L"Open Settings", L"应用", L"",
+     L"设置 选项 preferences settings", Kind::Command, ShortcutCommand::None, CmdSettings, "view"},
+    {"app.shortcut_help", L"快捷键说明", L"Keyboard shortcuts", L"应用", L"",
+     L"快捷键 帮助 shortcuts help", Kind::Command, ShortcutCommand::None, CmdShortcutHelp, "view"},
+    {"app.exit", L"退出鹿铃", L"Quit Luling", L"应用", L"", L"退出 关闭 quit exit",
+     Kind::Command, ShortcutCommand::None, CmdExitLuling, "user"},
+    {"toolbar.customize", L"自定义工具栏", L"Customize the toolbar", L"应用", L"",
+     L"工具栏 自定义 toolbar customize", Kind::Command, ShortcutCommand::None, CmdCustomizeToolbar,
+     "view"},
+    {"search.open", L"搜索", L"Search", L"搜索", L"", L"搜索 查找 search find",
+     Kind::Command, ShortcutCommand::Search, 0, "view"},
+    {"search.advanced", L"高级搜索", L"Advanced search", L"搜索", L"",
+     L"高级 搜索 筛选 advanced search", Kind::Command, ShortcutCommand::None, CmdAdvancedSearch, "view"},
+    {"search.project", L"项目内搜索", L"Search the project", L"搜索", L"",
+     L"项目 搜索 project search", Kind::Command, ShortcutCommand::Project, 0, "view"},
+    {"preview.toggle", L"快速预览", L"Quick preview", L"预览", L"",
+     L"预览 查看 preview quick look", Kind::Command, ShortcutCommand::QuickPreview, 0, "view"},
+    {"preview.step", L"预览上一项/下一项", L"Step the preview", L"预览", L"{direction: next|prev}",
+     L"预览 切换 上一项 下一项 preview next previous", Kind::PreviewStep, ShortcutCommand::None,
+     0, "view"},
+    {"keymap.read", L"读取快捷键", L"Read the shortcuts", L"快捷键", L"{command?}",
+     L"快捷键 读取 绑定 keymap read shortcut", Kind::KeymapRead, ShortcutCommand::None, 0, "read"},
+    {"keymap.set", L"设置快捷键", L"Set a shortcut", L"快捷键", L"{command, key}",
+     L"快捷键 设置 绑定 修改 keymap set bind", Kind::KeymapSet, ShortcutCommand::None, 0, "organize"},
+    {"shell.verbs", L"列出 Shell 动词", L"List Shell verbs", L"Shell", L"{path?, ext?}",
+     L"shell 动词 右键 菜单 verbs context", Kind::ShellVerbs, ShortcutCommand::None, 0, "read"},
+    {"shell.run_verb", L"运行 Shell 动词", L"Run a Shell verb", L"Shell", L"{path, verb}",
+     L"shell 动词 运行 打开方式 verbs run", Kind::ShellRunVerb, ShortcutCommand::None, 0,
+     "external"},
+    {"index.install_full", L"安装完整索引", L"Install the full index", L"搜索", L"",
+     L"索引 安装 完整 index install full", Kind::Command, ShortcutCommand::None, CmdInstallFullIndex,
+     "system"},
+
+    // 磁盘与网络
+    {"drive.eject", L"弹出磁盘", L"Eject the drive", L"磁盘", L"",
+     L"弹出 磁盘 光驱 usb eject drive", Kind::Command, ShortcutCommand::None, CmdEjectDrive, "system"},
+    {"drive.disconnect", L"断开网络驱动器", L"Disconnect the network drive", L"磁盘", L"",
+     L"断开 网络 驱动器 disconnect drive", Kind::Command, ShortcutCommand::None, CmdDisconnectDrive,
+     "system"},
+    {"drive.unlock", L"解锁 BitLocker 驱动器", L"Unlock the BitLocker drive", L"磁盘", L"",
+     L"解锁 bitlocker 加密 unlock", Kind::Command, ShortcutCommand::None, CmdUnlockDrive, "user"},
+    {"net.map_drive", L"映射网络驱动器", L"Map a network drive", L"网络", L"",
+     L"映射 网络 驱动器 map network drive", Kind::Command, ShortcutCommand::None, CmdMapNetworkDrive,
+     "system"},
+    {"net.unpin", L"取消固定网络位置", L"Unpin the network location", L"网络", L"",
+     L"网络 取消 固定 unpin network", Kind::Command, ShortcutCommand::None, CmdUnpinNetwork,
+     "organize"},
 };
 
 std::wstring Lower(std::wstring s) {
@@ -315,6 +530,172 @@ std::wstring ResolvedPath(const std::string& raw, bool& ok) {
     std::wstring path;
     ok = ResolveFolderPath(json::Wide(raw), path);
     return ok ? path : std::wstring();
+}
+
+std::vector<std::wstring> SelectedPaths(AppState& s) {
+    app::Tab* tab = ActiveTab(s);
+    return tab ? SelectedFullPaths(*tab) : std::vector<std::wstring>{};
+}
+
+std::wstring CurrentFolderPath(AppState& s) {
+    const app::Tab* tab = ActiveTab(s);
+    return tab ? tab->current_path : std::wstring();
+}
+
+// "#RRGGBB" or "RRGGBB"; leaves `rgb` alone when the argument is absent.
+bool ParseRgbArg(const json::Value& act, uint32_t& rgb) {
+    const std::string text = act.get_string("color");
+    if (text.empty()) return true;
+    std::string hex = text;
+    if (hex[0] == '#') hex.erase(hex.begin());
+    if (hex.size() != 6) return false;
+    char* end = nullptr;
+    const unsigned long value = std::strtoul(hex.c_str(), &end, 16);
+    if (!end || *end != '\0') return false;
+    rgb = static_cast<uint32_t>(value) & 0xFFFFFFu;
+    return true;
+}
+
+app::TagId ResolveTagArg(AppState& s, const json::Value& act) {
+    return s.places.ResolveTagRef(json::Wide(act.get_string("tag")));
+}
+
+bool WildcardMatch(const std::wstring& text, const std::wstring& pattern) {
+    size_t t = 0, p = 0, star = std::wstring::npos, match = 0;
+    while (t < text.size()) {
+        if (p < pattern.size() && (pattern[p] == L'?' || pattern[p] == text[t])) {
+            ++t;
+            ++p;
+        } else if (p < pattern.size() && pattern[p] == L'*') {
+            star = p++;
+            match = t;
+        } else if (star != std::wstring::npos) {
+            p = star + 1;
+            t = ++match;
+        } else {
+            return false;
+        }
+    }
+    while (p < pattern.size() && pattern[p] == L'*') ++p;
+    return p == pattern.size();
+}
+
+struct ShortcutNameRow {
+    const wchar_t* name;
+    ShortcutCommand command;
+};
+
+constexpr ShortcutNameRow kShortcutNames[] = {
+    {L"copy", ShortcutCommand::Copy},
+    {L"cut", ShortcutCommand::Cut},
+    {L"paste", ShortcutCommand::Paste},
+    {L"undo", ShortcutCommand::Undo},
+    {L"rename", ShortcutCommand::Rename},
+    {L"delete", ShortcutCommand::Delete},
+    {L"delete_permanent", ShortcutCommand::DeletePermanent},
+    {L"refresh", ShortcutCommand::Refresh},
+    {L"new_folder", ShortcutCommand::NewFolder},
+    {L"quick_preview", ShortcutCommand::QuickPreview},
+    {L"open", ShortcutCommand::Open},
+    {L"back", ShortcutCommand::Back},
+    {L"forward", ShortcutCommand::Forward},
+    {L"up", ShortcutCommand::Up},
+    {L"properties", ShortcutCommand::Properties},
+    {L"filter", ShortcutCommand::Filter},
+    {L"address_bar", ShortcutCommand::AddressBar},
+    {L"select_all", ShortcutCommand::SelectAll},
+    {L"new_tab", ShortcutCommand::NewTab},
+    {L"close_tab", ShortcutCommand::CloseTab},
+    {L"new_window", ShortcutCommand::NewWindow},
+    {L"merge_windows", ShortcutCommand::MergeWindows},
+    {L"sidebar", ShortcutCommand::Sidebar},
+    {L"search", ShortcutCommand::Search},
+    {L"command_bar", ShortcutCommand::CommandBar},
+    {L"project", ShortcutCommand::Project},
+    {L"advanced_search", ShortcutCommand::AdvancedSearch},
+    {L"select_pattern", ShortcutCommand::SelectPattern},
+    {L"invert_selection", ShortcutCommand::InvertSelection},
+    {L"batch_rename", ShortcutCommand::BatchRename},
+    {L"copy_path", ShortcutCommand::CopyPath},
+    {L"ai_assistant", ShortcutCommand::AiAssistant},
+    {L"layout_single", ShortcutCommand::LayoutSingle},
+    {L"layout_two_vertical", ShortcutCommand::LayoutTwoVertical},
+    {L"layout_three", ShortcutCommand::LayoutThree},
+    {L"layout_four", ShortcutCommand::LayoutFour},
+    {L"customize_toolbar", ShortcutCommand::CustomizeToolbar},
+    {L"favorites_bar", ShortcutCommand::FavoritesBar},
+    {L"reopen_closed", ShortcutCommand::ReopenClosed},
+};
+
+ShortcutCommand ShortcutFromName(const std::wstring& raw) {
+    const std::wstring name = Lower(raw);
+    for (const ShortcutNameRow& row : kShortcutNames)
+        if (name == row.name) return row.command;
+    return ShortcutCommand::None;
+}
+
+const wchar_t* ShortcutNameOf(ShortcutCommand command) {
+    for (const ShortcutNameRow& row : kShortcutNames)
+        if (row.command == command) return row.name;
+    return L"";
+}
+
+bool ParseChordText(const std::wstring& raw, ShortcutChord& chord) {
+    chord = {};
+    std::wstring key;
+    size_t start = 0;
+    while (start <= raw.size()) {
+        const size_t plus = raw.find(L'+', start);
+        std::wstring part =
+            raw.substr(start, plus == std::wstring::npos ? std::wstring::npos : plus - start);
+        const size_t first = part.find_first_not_of(L" \t");
+        const size_t last = part.find_last_not_of(L" \t");
+        part = first == std::wstring::npos ? std::wstring()
+                                           : part.substr(first, last - first + 1);
+        if (part.empty()) return false;
+        const std::wstring lower = Lower(part);
+        if (lower == L"ctrl" || lower == L"control") chord.mods |= kShortcutCtrl;
+        else if (lower == L"shift") chord.mods |= kShortcutShift;
+        else if (lower == L"alt") chord.mods |= kShortcutAlt;
+        else if (!key.empty()) return false;
+        else key = part;
+        if (plus == std::wstring::npos) break;
+        start = plus + 1;
+    }
+    if (key.empty()) return false;
+    const std::wstring lower = Lower(key);
+    if (lower.size() == 1) {
+        const wchar_t c = lower[0];
+        if (c >= L'a' && c <= L'z') chord.vk = static_cast<uint32_t>(L'A' + (c - L'a'));
+        else if (c >= L'0' && c <= L'9') chord.vk = static_cast<uint32_t>(c);
+        else {
+            const SHORT scan = VkKeyScanW(c);
+            if (scan == -1) return false;
+            chord.vk = static_cast<uint32_t>(scan & 0xFF);
+        }
+    } else if (lower.size() >= 2 && lower[0] == L'f' &&
+               std::all_of(lower.begin() + 1, lower.end(),
+                           [](wchar_t c) { return c >= L'0' && c <= L'9'; })) {
+        const int n = _wtoi(lower.c_str() + 1);
+        if (n < 1 || n > 24) return false;
+        chord.vk = static_cast<uint32_t>(VK_F1 + n - 1);
+    } else if (lower == L"space") chord.vk = VK_SPACE;
+    else if (lower == L"tab") chord.vk = VK_TAB;
+    else if (lower == L"enter" || lower == L"return") chord.vk = VK_RETURN;
+    else if (lower == L"escape" || lower == L"esc") chord.vk = VK_ESCAPE;
+    else if (lower == L"backspace") chord.vk = VK_BACK;
+    else if (lower == L"delete" || lower == L"del") chord.vk = VK_DELETE;
+    else if (lower == L"insert" || lower == L"ins") chord.vk = VK_INSERT;
+    else if (lower == L"home") chord.vk = VK_HOME;
+    else if (lower == L"end") chord.vk = VK_END;
+    else if (lower == L"pageup" || lower == L"page_up") chord.vk = VK_PRIOR;
+    else if (lower == L"pagedown" || lower == L"page_down") chord.vk = VK_NEXT;
+    else if (lower == L"left") chord.vk = VK_LEFT;
+    else if (lower == L"right") chord.vk = VK_RIGHT;
+    else if (lower == L"up") chord.vk = VK_UP;
+    else if (lower == L"down") chord.vk = VK_DOWN;
+    else return false;
+    return IsBindableShortcutKey(chord.vk);
 }
 
 bool RunViewMode(AppState& s, const json::Value& act, std::wstring& error) {
@@ -690,7 +1071,8 @@ bool RunFileNewFolder(AppState& s, const json::Value& act, std::wstring& error) 
 
 int SelectedFolders(AppState& s);
 
-bool RunStep(AppState& s, const ActionRow& row, const json::Value& act, std::wstring& error) {
+bool RunStep(AppState& s, const ActionRow& row, const json::Value& act, std::wstring& error,
+             json::Value* data = nullptr) {
     switch (row.kind) {
     case Kind::Command:
         if (row.menu == CmdCompareSideBySide && SelectedFolders(s) != 2) {
@@ -787,6 +1169,430 @@ bool RunStep(AppState& s, const ActionRow& row, const json::Value& act, std::wst
         return true;
     case Kind::SelectItems: return RunSelectItems(s, act, error);
     case Kind::FileNewFolder: return RunFileNewFolder(s, act, error);
+    case Kind::TagToggle: {
+        const app::TagId id = ResolveTagArg(s, act);
+        if (id.empty()) {
+            error = L"no such tag";
+            return false;
+        }
+        const std::vector<std::wstring> paths = SelectedPaths(s);
+        if (paths.empty()) {
+            error = L"select at least one item first";
+            return false;
+        }
+        if (!ToggleTagForSelection(s, id, paths)) {
+            error = L"could not change the tag";
+            return false;
+        }
+        return true;
+    }
+    case Kind::TagClear: {
+        const std::vector<std::wstring> paths = SelectedPaths(s);
+        if (paths.empty()) {
+            error = L"select at least one item first";
+            return false;
+        }
+        std::vector<app::TagAdsUpdate> updates;
+        for (const app::ColorTag& tag : s.places.tags)
+            s.places.SetTagsBatch(tag.id, paths, false, &updates);
+        if (!updates.empty()) QueueTagAds(s, std::move(updates));
+        InvalidateRect(s.hwnd, nullptr, FALSE);
+        return true;
+    }
+    case Kind::TagCreate: {
+        const std::wstring name = json::Wide(act.get_string("name"));
+        if (name.empty()) {
+            error = L"tag.create needs a name";
+            return false;
+        }
+        uint32_t rgb = 0x3B82F6;
+        if (!ParseRgbArg(act, rgb)) {
+            error = L"color must be #RRGGBB";
+            return false;
+        }
+        if (s.places.CreateTag(name, rgb).empty()) {
+            error = L"a tag with that name already exists";
+            return false;
+        }
+        return true;
+    }
+    case Kind::TagEdit: {
+        const app::TagId id = ResolveTagArg(s, act);
+        if (id.empty()) {
+            error = L"no such tag";
+            return false;
+        }
+        bool changed = false;
+        const std::string name = act.get_string("name");
+        if (!name.empty()) {
+            if (!s.places.RenameTag(id, json::Wide(name))) {
+                error = L"could not rename the tag (duplicate or empty name)";
+                return false;
+            }
+            changed = true;
+        }
+        if (act.find("color")) {
+            uint32_t rgb = 0;
+            if (!ParseRgbArg(act, rgb) || !s.places.SetTagColor(id, rgb)) {
+                error = L"color must be #RRGGBB";
+                return false;
+            }
+            changed = true;
+        }
+        if (act.find("group")) {
+            if (!s.places.SetTagGroup(id, json::Wide(act.get_string("group")))) {
+                error = L"could not change the tag group";
+                return false;
+            }
+            changed = true;
+        }
+        if (!changed) {
+            error = L"tag.edit needs name, color or group";
+            return false;
+        }
+        return true;
+    }
+    case Kind::TagDelete: {
+        const app::TagId id = ResolveTagArg(s, act);
+        if (id.empty()) {
+            error = L"no such tag";
+            return false;
+        }
+        if (!DeleteTagAndRefreshViews(s, id)) {
+            error = L"could not delete the tag";
+            return false;
+        }
+        return true;
+    }
+    case Kind::TagGroup: {
+        const app::TagId id = ResolveTagArg(s, act);
+        if (id.empty()) {
+            error = L"no such tag";
+            return false;
+        }
+        if (!s.places.SetTagGroup(id, json::Wide(act.get_string("group")))) {
+            error = L"could not change the tag group";
+            return false;
+        }
+        return true;
+    }
+    case Kind::FavAdd: {
+        std::wstring path;
+        const std::string raw = act.get_string("path");
+        if (!raw.empty()) {
+            bool ok = false;
+            path = ResolvedPath(raw, ok);
+            if (!ok) {
+                error = L"not a folder path";
+                return false;
+            }
+        } else {
+            path = CurrentFolderPath(s);
+        }
+        if (path.empty()) {
+            error = L"no folder";
+            return false;
+        }
+        if (!s.places.IsStarred(path)) s.places.ToggleStarred(path);
+        return true;
+    }
+    case Kind::QuickAccessPin: {
+        std::wstring path;
+        const std::string raw = act.get_string("path");
+        if (!raw.empty()) {
+            bool ok = false;
+            path = ResolvedPath(raw, ok);
+            if (!ok) {
+                error = L"not a folder path";
+                return false;
+            }
+        } else {
+            path = CurrentFolderPath(s);
+        }
+        if (path.empty()) {
+            error = L"no folder";
+            return false;
+        }
+        if (!s.places.SetQuickAccessPinned({path}, act.get_bool("pinned", true))) {
+            error = L"could not pin the folder";
+            return false;
+        }
+        return true;
+    }
+    case Kind::RecentRemove: {
+        std::wstring path;
+        const std::string raw = act.get_string("path");
+        if (!raw.empty()) {
+            bool ok = false;
+            path = ResolvedPath(raw, ok);
+            if (!ok) {
+                error = L"not a folder path";
+                return false;
+            }
+        } else {
+            path = CurrentFolderPath(s);
+        }
+        if (path.empty() || !s.places.RemoveRecent(path)) {
+            error = L"the folder is not in the recent list";
+            return false;
+        }
+        return true;
+    }
+    case Kind::TrayAdd:
+        if (SelectedPaths(s).empty()) {
+            error = L"select at least one item first";
+            return false;
+        }
+        CollectToTray(s, false);
+        return true;
+    case Kind::TrayRemove: {
+        const json::Value* batch = act.find("batch");
+        if (!batch) {
+            s.tray.Clear();
+            InvalidateRect(s.hwnd, nullptr, FALSE);
+            return true;
+        }
+        int64_t index = 0;
+        if (!batch->get_int(index, 1, 9999)) {
+            error = L"batch must be a 1-based batch number";
+            return false;
+        }
+        ReleaseTrayBatch(s, static_cast<size_t>(index - 1));
+        return true;
+    }
+    case Kind::TraySendTo: {
+        bool ok = false;
+        const std::wstring dir = ResolvedPath(act.get_string("dir"), ok);
+        if (!ok) {
+            error = L"not a folder path";
+            return false;
+        }
+        SendTrayToDest(s, dir, act.get_bool("move", false));
+        return true;
+    }
+    case Kind::TrayCompare: TrayToggleCompare(s); return true;
+    case Kind::TrayTextDiff: TrayOpenTextDiff(s); return true;
+    case Kind::TrayFindStale: TrayFindStale(s); return true;
+    case Kind::WindowClose: PostMessageW(s.hwnd, WM_CLOSE, 0, 0); return true;
+    case Kind::WindowMaximize:
+        ShowWindow(s.hwnd, IsZoomed(s.hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+        return true;
+    case Kind::WindowArrange: {
+        const std::string arrangement = act.get_string("arrangement");
+        WindowArrange kind;
+        if (arrangement == "side_by_side") kind = WindowArrange::SideBySide;
+        else if (arrangement == "stacked") kind = WindowArrange::Stacked;
+        else if (arrangement == "columns") kind = WindowArrange::ThreeColumns;
+        else if (arrangement == "tile") kind = WindowArrange::Tile;
+        else if (arrangement == "primary_secondary") kind = WindowArrange::PrimarySecondary;
+        else if (arrangement == "cascade") kind = WindowArrange::Cascade;
+        else if (arrangement == "primary_right") kind = WindowArrange::PrimaryRight;
+        else if (arrangement == "primary_top") kind = WindowArrange::PrimaryTop;
+        else {
+            error = L"unknown arrangement (side_by_side, stacked, columns, tile, "
+                    L"primary_secondary, cascade, primary_right, primary_top)";
+            return false;
+        }
+        ArrangeWindows(s, kind, act.get_bool("all_monitors", false));
+        return true;
+    }
+    case Kind::WindowActivate: {
+        int64_t index = 0;
+        const json::Value* value = act.find("window");
+        if (!value || !value->get_int(index, 1, 100)) {
+            error = L"window.activate needs a 1-based window index";
+            return false;
+        }
+        const std::vector<HWND> windows = LulingWindows();
+        if (index < 1 || index > static_cast<int64_t>(windows.size())) {
+            error = L"no such window";
+            return false;
+        }
+        ShowWindow(windows[static_cast<size_t>(index - 1)], SW_RESTORE);
+        SetForegroundWindow(windows[static_cast<size_t>(index - 1)]);
+        return true;
+    }
+    case Kind::PaneFocus: {
+        LayoutTab* layout = ActiveLayout(s);
+        if (const json::Value* value = act.find("pane")) {
+            int64_t index = 0;
+            if (!value->get_int(index, 1, 8)) {
+                error = L"pane must be a 1-based pane number";
+                return false;
+            }
+            app::Pane* pane = PaneAt(s, static_cast<int>(index));
+            if (!pane) {
+                error = L"no such pane";
+                return false;
+            }
+            FocusPane(s, pane);
+            return true;
+        }
+        if (!layout || layout->panes.size() < 2) {
+            error = L"there is only one pane";
+            return false;
+        }
+        const size_t next = (static_cast<size_t>((std::max)(0, layout->focused_index)) + 1) %
+                            layout->panes.size();
+        if (!layout->panes[next]) {
+            error = L"no such pane";
+            return false;
+        }
+        FocusPane(s, layout->panes[next].get());
+        return true;
+    }
+    case Kind::PaneMarkTarget: MarkTargetPane(s); return true;
+    case Kind::PreviewStep: {
+        const std::string direction = act.get_string("direction");
+        const int step = direction == "prev" || direction == "previous" ? -1
+                       : direction == "next" ? 1
+                                             : 0;
+        if (!step) {
+            error = L"direction must be next or prev";
+            return false;
+        }
+        NavigateQuickPreview(s, step);
+        return true;
+    }
+    case Kind::SelectPattern: {
+        app::Pane* pane = FocusPaneArg(s, act);
+        app::Tab* tab = pane ? pane->ActiveTab() : nullptr;
+        if (!tab || !tab->snapshot) {
+            error = L"no folder listing to select in";
+            return false;
+        }
+        const std::wstring pattern = Lower(json::Wide(act.get_string("pattern")));
+        if (pattern.empty()) {
+            error = L"select.pattern needs a pattern";
+            return false;
+        }
+        std::vector<int> matched;
+        for (size_t i = 0; i < tab->snapshot->size(); ++i) {
+            if (WildcardMatch(Lower((*tab->snapshot)[i].name), pattern))
+                matched.push_back(static_cast<int>(i));
+        }
+        std::vector<int> selection;
+        const std::string mode = act.get_string("mode", "replace");
+        if (mode != "replace") {
+            if (tab->all_selected) {
+                for (size_t i = 0; i < tab->snapshot->size(); ++i)
+                    selection.push_back(static_cast<int>(i));
+            } else {
+                selection.assign(tab->selected.begin(), tab->selected.end());
+                if (selection.empty() && tab->selected_index >= 0)
+                    selection.push_back(tab->selected_index);
+            }
+        }
+        if (mode == "add") {
+            for (int index : matched)
+                if (std::find(selection.begin(), selection.end(), index) == selection.end())
+                    selection.push_back(index);
+        } else if (mode == "remove") {
+            std::erase_if(selection, [&](int index) {
+                return std::find(matched.begin(), matched.end(), index) != matched.end();
+            });
+        } else if (mode == "replace") {
+            selection = std::move(matched);
+        } else {
+            error = L"mode must be replace, add or remove";
+            return false;
+        }
+        tab->SelectIndices(selection);
+        InvalidateRect(s.hwnd, nullptr, FALSE);
+        return true;
+    }
+    case Kind::KeymapRead: {
+        const std::wstring want = Lower(json::Wide(act.get_string("command")));
+        if (!data) return true;
+        json::Value bindings = json::Value::Array();
+        for (const ShortcutNameRow& name : kShortcutNames) {
+            if (!want.empty() && want != name.name) continue;
+            json::Value binding = json::Value::Object();
+            binding.set("command", json::Utf8(name.name));
+            json::Value keys = json::Value::Array();
+            for (const ShortcutChord& chord :
+                 EffectiveShortcuts(s.appPrefs.shortcut_bindings, name.command))
+                keys.push(json::Utf8(DescribeShortcut(chord)));
+            binding.set("keys", std::move(keys));
+            bindings.push(std::move(binding));
+        }
+        if (!want.empty() && bindings.size() == 0) {
+            error = L"unknown shortcut command";
+            return false;
+        }
+        data->set("bindings", std::move(bindings));
+        return true;
+    }
+    case Kind::KeymapSet: {
+        const ShortcutCommand command = ShortcutFromName(json::Wide(act.get_string("command")));
+        if (command == ShortcutCommand::None) {
+            error = L"unknown shortcut command";
+            return false;
+        }
+        ShortcutChord chord;
+        if (!ParseChordText(json::Wide(act.get_string("key")), chord)) {
+            error = L"key must be like Ctrl+Shift+K";
+            return false;
+        }
+        if (ShortcutOwner(s.appPrefs.shortcut_bindings, chord.vk, chord.mods, command) !=
+            ShortcutCommand::None) {
+            error = L"that key is already used by another command";
+            return false;
+        }
+        SetShortcut(s.appPrefs.shortcut_bindings, command, chord.vk, chord.mods);
+        s.appPrefs.Save();
+        return true;
+    }
+    case Kind::ShellVerbs: {
+        std::wstring ext = json::Wide(act.get_string("ext"));
+        if (ext.empty()) {
+            std::wstring path = json::Wide(act.get_string("path"));
+            if (path.empty()) path = CurrentFolderPath(s);
+            if (path.empty()) {
+                error = L"no file or folder";
+                return false;
+            }
+            const DWORD attrs = GetFileAttributesW(path.c_str());
+            if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+                ext = L":folder";
+            } else {
+                const size_t dot = path.find_last_of(L'.');
+                if (dot != std::wstring::npos && dot + 1 < path.size())
+                    ext = Lower(path.substr(dot));
+            }
+        }
+        if (ext.empty()) {
+            error = L"shell.verbs needs a file extension or a folder";
+            return false;
+        }
+        const std::vector<StaticVerb> verbs = EnumerateStaticVerbs(ext);
+        if (!data) return true;
+        json::Value list = json::Value::Array();
+        for (const StaticVerb& verb : verbs) {
+            json::Value verb_row = json::Value::Object();
+            verb_row.set("verb", json::Utf8(verb.verb));
+            verb_row.set("title", json::Utf8(verb.display));
+            if (!verb.app_path.empty()) verb_row.set("app", json::Utf8(verb.app_path));
+            list.push(std::move(verb_row));
+        }
+        data->set("verbs", std::move(list));
+        return true;
+    }
+    case Kind::ShellRunVerb: {
+        std::wstring path = json::Wide(act.get_string("path"));
+        if (path.empty()) {
+            const std::vector<std::wstring> selection = SelectedPaths(s);
+            if (!selection.empty()) path = selection.front();
+        }
+        if (path.empty()) path = CurrentFolderPath(s);
+        const std::wstring verb = json::Wide(act.get_string("verb"));
+        if (path.empty() || verb.empty()) {
+            error = L"shell.run_verb needs a path and a verb";
+            return false;
+        }
+        s.ops.ExecuteVerb(path, verb);
+        return true;
+    }
     }
     error = L"unknown action";
     return false;
@@ -896,6 +1702,9 @@ ToolOutcome RunFindActions(AppState& s, const json::Value& args) {
             score = 2;
         } else if (cat.find(query) != std::wstring::npos) {
             score = 1;
+        } else if (index::FindPinyinMatch(RowTitle(row), query) ||
+                   index::FindPinyinMatch(row.keywords, query)) {
+            score = 1;
         }
         if (score > 0) hits.push_back({&row, score, i});
     }
@@ -964,7 +1773,8 @@ ToolOutcome RunRunActions(AppState& s, const json::Value& args) {
             break;
         }
         std::wstring error;
-        const bool ran = RunStep(s, *row, act, error);
+        json::Value step_data = json::Value::Object();
+        const bool ran = RunStep(s, *row, act, error, &step_data);
         item.set("ok", ran);
         if (!ran) {
             item.set("error", json::Utf8(error.empty() ? std::wstring(L"failed") : error));
@@ -975,6 +1785,7 @@ ToolOutcome RunRunActions(AppState& s, const json::Value& args) {
             stopped = results.size();
             break;
         }
+        if (step_data.size() > 0) item.set("data", std::move(step_data));
         results.push(std::move(item));
     }
     out.data = json::Value::Object();
