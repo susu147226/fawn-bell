@@ -14,9 +14,11 @@ $tag = "v$version"
 $repository = 'susu147226/fawn-bell'
 $base = "https://github.com/$repository/releases/download/$tag"
 $normal = "LulingSetup-$version.exe"
+$full = "LulingSetup-$version-full.exe"
 $win81 = "LulingSetup-$version-win81.exe"
 $portable = "Luling-$version-portable-win-x64.zip"
 if (-not (Test-Path -LiteralPath "dist/$normal")) { throw "Missing installer: $normal" }
+$hasFull = Test-Path -LiteralPath "dist/$full"
 # The Windows 8.1 build is a separate channel: ship it only when it was packaged.
 $hasWin81 = Test-Path -LiteralPath "dist/$win81"
 if (-not $env:LULING_UPDATE_PRIVATE_KEY) { throw 'Configure the LULING_UPDATE_PRIVATE_KEY Actions secret first' }
@@ -41,8 +43,13 @@ if (-not (Test-Path -LiteralPath "dist/$portable")) {
 }
 $changesPath = "docs/releases/$version.md"
 $changes = if (Test-Path $changesPath) { Get-Content $changesPath -Raw } else { '修复问题并改进使用体验。' }
+# The release page already carries its own title above the update section.
+$changes = $changes -replace '^\s*#\s+[^\r\n]*\r?\n', ''
 $notesPath = 'dist/release-notes.md'
 $packRows = "| **Windows 10 / Windows 11** | [$normal]($base/$normal) |"
+if ($hasFull) {
+    $packRows += "`n| **Windows 10 / 11 含全部增强包** | [$full]($base/$full) |"
+}
 if ($hasWin81) {
     $packRows += "`n| **Windows 8.1 兼容版** | [$win81]($base/$win81) |"
 }
@@ -79,6 +86,7 @@ if ($LASTEXITCODE -eq 0) {
 }
 if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the release draft' }
 $assets = @("dist/$normal", "dist/$portable", 'dist/update-manifest.json')
+if ($hasFull) { $assets += "dist/$full" }
 if ($hasWin81) { $assets += @("dist/$win81", 'dist/update-manifest-win81.json') }
 & gh release upload $tag --repo $repository @assets --clobber
 if ($LASTEXITCODE -ne 0) { throw 'Could not upload release assets; release remains a draft' }
