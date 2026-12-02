@@ -1,65 +1,52 @@
 # Luling (鹿铃)
 
-**A file manager for Windows: browse, search and organize, all in one workspace.**
+**Browsing, search, previews and organizing — one workspace.**
 
-Tabs and multi-pane layouts, whole-disk indexed search with pinyin matching, Space-bar Quick Look, a staging tray with text diff, plus a customizable look and close Windows integration.
+A file manager for Windows with multi-window workspaces, whole-disk indexed search with pinyin matching, Space-bar Quick Look, the Luling assistant, animated wallpapers, and Windows integration you can switch on step by step.
 
-[Download the latest release](https://github.com/susu147226/fawn-bell/releases/latest) · [Release notes](https://github.com/susu147226/fawn-bell/releases) · [Report an issue](https://github.com/susu147226/fawn-bell/issues) · [简体中文](README.md)
+[Download the latest release](https://github.com/susu147226/fawn-bell/releases/latest) · [0.6.0 release notes](docs/releases/0.6.0.md) · [All releases](https://github.com/susu147226/fawn-bell/releases) · [Report an issue](https://github.com/susu147226/fawn-bell/issues) · [简体中文](README.md)
+
+> The current source version is **0.6.0**, for Windows 10 / Windows 11 x64. The UI ships in Simplified Chinese, Traditional Chinese and English, follows Windows by default, and can be changed in Settings → Display language.
 
 ![The Luling main window](docs/images/appearance.png)
 
-## Download and install
+## Turn frequently used folders into a workbench
 
-| Edition | System | File |
-| --- | --- | --- |
-| Installer (64-bit) | Windows 10 / Windows 11 | `LulingSetup-<version>.exe` |
-| Portable (64-bit) | Windows 10 / Windows 11 | `Luling-<version>-portable-win-x64.zip` |
-
-The installer can register the **LulingIndex** service for instant whole-disk search. The portable build runs straight from its folder; its settings and caches stay in your user data directory, and the index service needs the installer.
-
-The UI ships in Simplified Chinese, Traditional Chinese and English; it follows Windows by default and can be changed in Settings → Display language.
-
-## Browsing and views
-
-- Five layouts — single, split left/right, split top/bottom, three panes and quad (Ctrl+1/2/3/4) — each tab remembering its own layout and location.
-- Eight views: icons (four sizes), list, details, tiles, content, columns and folder view; the columns view expands subdirectories level by level.
-- Seven sort keys, ascending or descending, with three folder-first modes; group by name, date, type or size with sticky headers; view, sort and grouping are remembered per folder and can be applied to all folders at once.
-- The details view offers smart dates ("Today 14:32"), zebra rows, colour-coded extension chips, size-ratio bars, content-fitted column widths, and a column picker on the header.
-- Compare two folders side by side to see what differs, what is missing and what is newer; folder sizes are computed in the background.
-- The address bar completes paths as you type — matching folders and files, and relative paths from the current folder; entering a file's full path and pressing Enter opens its folder with that file selected.
-- The arrow on each breadcrumb segment lists that folder's subfolders, one click away.
-
-![Grouped view](docs/images/group.png)
-
-## Tabs and windows
-
-- Tabs can be grouped, torn out into new windows, pinned and colour-marked; a cap on open tabs is configurable.
-- The tab strip can live vertically in the sidebar (Ctrl+B to collapse or expand).
-- Tabs, layout and location are restored on restart.
+- **Tabs and panes**: single, split left/right, split top/bottom, three panes and quad layouts (Ctrl+1/2/3/4). Every tab keeps its own folder, layout, view, sort and grouping.
+- **Workspaces and smart views**: save a "source → project → delivery" set as a workspace, or ask the assistant to save the current folder's view, sort, grouping and filter as a smart view and restore it with one click.
+- **Arrange several windows together**: Ctrl+N opens a new window; windows can be named and colour-marked. The window overview offers side by side, tiled, primary/secondary, stacked and merged layouts, and can undo an arrangement.
+- **Panes can move out**: drag a pane out of a tab to make it a window; closed tabs and windows can be reopened.
+- Windows, tabs, layouts and locations are restored on restart. The tab strip can live vertically in the sidebar (Ctrl+B).
 
 ![Tabs and colour marks](docs/images/tabs.png)
 
-## Search
-
-- **File-name search** runs on LulingIndex and updates as you type; scope it to the current folder or any folder you pick.
-- Full pinyin, initials and polyphonic characters all match, so `sh` finds 品牌设计, 城市夜景 and 山湖晨雾, with the matched text highlighted.
-- **Content search** covers text and code, PDF, Word, Excel, PowerPoint and more, streaming results as they arrive; opening a location keeps a way back to the results.
-- Advanced search (Ctrl+Shift+F) filters by type, date and size; the global quick search (Alt+Space) is always one keystroke away and can hand results to the main window.
-- Type `cmd`, `powershell`, `pwsh` or `wt` in the address bar to open a terminal in the current folder.
-- The filter box above the list matches pinyin too: `bg` narrows the list to names such as 报告.
-
-## Quick Look
+## See the material without opening every app
 
 Select a file and press Space — no need to open the app that owns it:
 
 - Markdown rendered as laid out, code with syntax highlighting, PDFs page by page, folders as a contents list.
 - CSV / TSV / XLSX as tables; JSON / XML as collapsible trees; Jupyter notebooks cell by cell.
 - DOCX, EPUB and Office documents readable without the matching software installed; archives as a directory tree with in-archive search.
-- Video playback with scrubbing and frame stepping, animated WebP / APNG playback, plus SVG, PSD, AI, DWG thumbnails and fonts.
+- Video playback with scrubbing, frame stepping and wheel zoom; GIF, animated WebP and APNG all play.
+- Pictures open in the immersive viewer, with zoom and previous/next navigation; the icon grid can switch to a photo wall that keeps each picture's aspect ratio.
+- SVG, PSD, AI, DWG thumbnails and fonts are supported too.
 
 Settings → Quick Look → Supported formats lists every previewable format and checks whether the HEIF / HEVC / AV1 / WebP system extensions are installed.
 
-## Staging tray and text diff
+![Grouped view](docs/images/group.png)
+
+## Once found, keep working
+
+- **Whole-disk file-name search** runs on LulingIndex and updates as you type; scope it to the current folder or any folder you pick.
+- **Pinyin works**: full pinyin, initials and polyphonic characters all match, so `sh` finds 品牌设计, 城市夜景 and 山湖晨雾, with matches highlighted.
+- **Content search** covers text and code, PDF, Word, Excel, PowerPoint and more, streaming results as they arrive; opening a location keeps a way back to the results.
+- **Advanced search** (Ctrl+Shift+F) filters by type, date and size; the **global quick search** (Alt+Space) is always one keystroke away and can hand results to the main window.
+- The address bar completes absolute and relative paths; entering a file's full path and pressing Enter opens its folder with that file selected.
+- Type `cmd`, `powershell`, `pwsh` or `wt` in the address bar to open a terminal in the current folder. The filter box matches pinyin too: `bg` narrows the list to names such as 报告.
+
+## Give files an organization of their own
+
+### Staging tray and text diff
 
 Files you copy or cut (Ctrl+C / Ctrl+X) collect in the staging tray at the bottom left, so you can gather them across folders and tabs and drop them all at the destination at once. Drops copy by default; hold Shift to move.
 
@@ -67,60 +54,67 @@ With two files staged you can compare location, modified time, size and content;
 
 ![Staging tray](docs/images/tray.png)
 
-## Details panel
+### Rename, tag and tidy up
 
-Selecting a file shows a preview, its basic properties and its tags in the details panel on the right. With several selected you can open a combined properties window, or tag and rename them together.
+- Batch rename previews every new name before executing; find and replace, regular expressions, numbering and templates are supported, and a completed batch can be undone.
+- Seven colour labels mark files and folders, are summarized in the sidebar, and are also available from the Explorer context menu.
+- Two-folder comparison marks items that differ, are missing or are newer; folder sizes are computed in the background.
+- Duplicate finding and folder-size statistics help clean up material without handing every task to the assistant.
 
-![Details panel](docs/images/details.png)
+### Cloud files on demand
 
-## Appearance
+In OneDrive-compatible sync folders, see whether an item is online-only, local or pinned: keep it on the device, free up space, or download an online-only file when you need it. Ordinary browsing never pulls down an entire folder.
 
-- Light, dark or follow-system, switchable from the title bar; accent colour, window effects (Mica, acrylic), wallpaper background, UI opacity and background blur.
-- Three text-rendering modes (automatic, sharp, smooth) and three row heights (compact, standard, relaxed).
-- Seven colour labels for files and folders, summarized in the sidebar and available from the Explorer context menu too.
-- Sidebar sections can be reordered, collapsed and hidden.
+## The Luling assistant: a plan first, your confirmation after
 
-## AI assistant
+Press **Ctrl+P** to open the assistant. It can see the current folder and selection, and can find files, prepare cleanup and batch-rename plans, tag in bulk, find duplicates, inspect disk usage or change settings from one sentence.
 
-The assistant panel on the left sees the folder that is open and what you have selected: ask it in plain words to find files, tidy up, rename in bulk or tag them, or start with "What takes the most space on C:?".
+- Every change is listed in Luling first and waits for your confirmation; completed work can be undone. Cleanup suggestions arrive as a card with per-item checkboxes.
+- Voice input is supported, and conversations are saved with the window so you can pick up after a restart.
+- Settings store API keys and the default model per service, and can test the connection.
+- External MCP servers can be attached as assistant tools; external AI apps such as Claude can also use Luling through MCP, with every step confirmed inside Luling.
 
-- Every change is listed in Luling first and waits for your confirmation; finished work can be undone.
-- Conversations are saved with the window, so you can pick them up after a restart.
-- Settings → AI assistant keeps a separate API key per service, a default model and a connection check.
+![The Luling assistant](docs/images/ai.png)
 
-![Luling assistant](docs/images/ai.png)
+Model fees, availability and data-handling rules are set by the provider you configure. Audio is uploaded only after you press the microphone and is not stored on this machine.
 
 ## Windows integration
 
-- Set Luling as the default file manager so folders, `Win+E` and "This PC" on the desktop open it; "Open file location" then selects the file in Luling. It can be turned off again, restoring the original setup.
-- The context menu merges Explorer's and Windows 11's modern entries (VS Code, Windows Terminal, NanaZip and others); Luling's own entries can be hidden.
-- Start minimized to the tray, choose a default location, and list the processes holding a file that cannot be deleted, with an option to end them and retry.
-- "This PC" shows drive types and capacity bars.
+- **Set Luling as the default file manager**: take over folder opening, Win+E and This PC; hold Shift to keep opening File Explorer. Everything can be switched off again.
+- **Take over Explorer windows opened by other apps (experimental)**: a new window is hidden first and adopted once its selection is stable, avoiding flashes; the original window closes only after the page and selection are restored. Tabbed windows are never closed by mistake.
+- **Open/save dialog takeover (experimental)**: apps that use the standard dialogs show the Luling picker instead; turning the switch off restores the system dialog immediately.
+- The context menu merges Explorer and Windows 11 modern entries (VS Code, Windows Terminal, NanaZip and others), and built-in entries can be hidden.
+- Optional start-to-tray, a configurable startup location, and a file-lock report that can end the owning process and retry.
 
-## Settings
+## Appearance
 
-Settings groups its pages under Personalisation, Browsing, System, Features and Tools.
+Light, dark or follow-system, switchable from the title bar; accent colour, window effects (Mica, acrylic), UI opacity and background blur.
 
-- Quick Look lists every previewable format and marks each one as built in, provided by a pack or by a system extension; Packs manages the image, RAW, archive and FFmpeg downloads.
-- System context menu controls which third-party rows appear inside Luling, hiding them in the app without touching Windows.
+Wallpapers accept GIF, WebP, APNG and videos, looping continuously. Text rendering offers automatic, sharp and smooth modes; row height is compact, standard or relaxed; sidebar sections can be reordered, collapsed and hidden.
 
 ![Settings](docs/images/settings.png)
 
-## Automatic updates
+## Download, install and update
 
-Luling checks for a new version after it starts and shows a prompt in the window; clicking it downloads the installer and opens the setup wizard once verification passes. Settings → About & diagnostics can check manually or turn the check off. Downloads can be cancelled, and installation asks for the usual Windows administrator confirmation.
+| Edition | System | File |
+| --- | --- | --- |
+| Standard installer (64-bit) | Windows 10 / Windows 11 | `LulingSetup-0.6.0.exe` |
+| Installer with all packs (64-bit) | Windows 10 / Windows 11 | `LulingSetup-0.6.0-full.exe` |
+| Portable (64-bit) | Windows 10 / Windows 11 | `Luling-0.6.0-portable-win-x64.zip` |
 
-The update manifest and installer try the ghproxy.net and gh-proxy.com mirrors first, switch automatically on failure and fall back to GitHub — no configuration needed. Every source must pass signature and installer verification.
+The installer can register the **LulingIndex** service for instant whole-disk search. The full edition previews pictures, RAW, archives, video and transcoding out of the box. The portable build unzips and runs, includes the same packs, keeps settings and caches in your user data directory, and needs the installer for the index service.
 
-## Build from source
+Luling checks for updates in the background; when one is available, the window offers to download and verify the installer. You can also check manually in Settings → About & diagnostics, or turn automatic checks off. Download and update manifests try ghproxy.net, gh-proxy.com and GitHub in turn; every source must pass the signature and installer checks.
 
-Windows x64, the Visual Studio 2022 C++ tools (v143), CMake 3.25+ and Ninja. Release builds additionally need PowerShell 7.2+ and Python 3 (to pack the installer and sign the update manifest).
+## Building from source
+
+Use Windows x64 with the Visual Studio 2022 C++ tools (v143), CMake 3.25+ and Ninja; release packaging additionally needs PowerShell 7.2+ and Python 3.
 
 ```powershell
-# Configure and build (CMakePresets.json also offers x64-debug / x64-release)
+# Configure and build the release (CMakePresets.json also has x64-debug / x64-release)
 .\build_release.bat
 
-# Run what you built
+# Run the result
 .\build\luling.exe
 
 # Regression tests (registered by cmake/tests.cmake; scripts/build_release_ci.ps1 is the equivalent release gate)
