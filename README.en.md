@@ -63,7 +63,7 @@ With two files staged you can compare location, modified time, size and content;
 
 ### Cloud files on demand
 
-In OneDrive-compatible sync folders, see whether an item is online-only, local or pinned: keep it on the device, free up space, or download an online-only file when you need it. Ordinary browsing never pulls down an entire folder.
+In OneDrive-compatible sync folders, ask the assistant to keep a file on the device, free up space, or download an online-only file when needed. Ordinary browsing never pulls down an entire folder.
 
 ## The Luling assistant: a plan first, your confirmation after
 
