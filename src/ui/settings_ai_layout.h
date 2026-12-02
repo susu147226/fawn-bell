@@ -30,6 +30,7 @@ inline const wchar_t* GroupsFoot() {
 inline const wchar_t* ServersSection() { return L"外部 MCP 服务器"; }
 inline const wchar_t* ServersEmpty() { return L"还没有外部 MCP 服务器。"; }
 inline const wchar_t* ServersOpen() { return L"打开配置"; }
+inline const wchar_t* ServerAdd() { return L"添加服务器"; }
 inline const wchar_t* ServerRemove() { return L"移除"; }
 inline std::wstring ServerDetail(const AiServerRowView& r) { return r.detail; }
 inline const wchar_t* GroupTag(AiGroupTag tag) {
@@ -127,9 +128,14 @@ inline float LayoutSettingsAi(SettingsLayout& l, const WindowViewModel& vm, floa
 
     o.servers_section = section();
     {
-        const float w = button_w(ai_text::ServersOpen());
-        o.servers_open = D2D1::RectF(right - w, o.servers_section.top - 6.0f * s, right,
+        const float open_w = button_w(ai_text::ServersOpen());
+        const float add_w = button_w(ai_text::ServerAdd());
+        o.servers_open = D2D1::RectF(right - open_w, o.servers_section.top - 6.0f * s, right,
                                      o.servers_section.top + 26.0f * s);
+        o.servers_add = D2D1::RectF(right - open_w - 8.0f * s - add_w,
+                                    o.servers_section.top - 6.0f * s,
+                                    right - open_w - 8.0f * s,
+                                    o.servers_section.top + 26.0f * s);
     }
     const float servers_top = y;
     if (v->servers.empty()) {
@@ -234,6 +240,7 @@ inline int HitTestSettingsAi(const SettingsLayout& l, const WindowViewModel& vm,
     for (size_t i = 0; i < o.groups.size() && i < v->groups.size(); ++i)
         if (!v->groups[i].locked && in(o.groups[i])) return kAiGroupBase + static_cast<int>(i);
     if (in(o.servers_open)) return kAiServerOpenConfig;
+    if (in(o.servers_add)) return kAiServerAdd;
     for (size_t i = 0; i < o.servers.size(); ++i) {
         if (in(o.server_toggles[i])) return kAiServerToggleBase + static_cast<int>(i);
         if (in(o.server_removes[i])) return kAiServerRemoveBase + static_cast<int>(i);

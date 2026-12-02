@@ -28,12 +28,14 @@
 #include "window_overview_ui.h"
 #include "../common/json_value.h"
 #include "../common/localization.h"
+#include "../common/path_utils.h"
 #include "../fs/fs_enum.h"
 #include "../index/filename_pinyin.h"
 #include "../index/index_client.h"
 #include "../ops/ops_manager.h"
 
 #include <windows.h>
+#include <shlobj.h>
 
 #include <algorithm>
 #include <atomic>
@@ -43,6 +45,7 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace luling::app::ai {
@@ -73,6 +76,10 @@ enum class Kind {
     FileNewFolder,  // file.new_folder {name}
     FindDuplicates, // file.find_duplicates {folders?, prefer?}
     FileOrganize,   // file.organize {folder?, groups?/moves?}
+    CloudKeep,      // cloud.keep {paths?}
+    CloudFree,      // cloud.free {paths?}
+    CloudDownload,  // preview.cloud_download {path?}
+    SmartViewSave,  // smartview.save {name?}
     TagToggle,      // tag.toggle {tag}
     TagClear,       // tag.clear
     TagCreate,      // tag.create {name, color?}
@@ -343,6 +350,16 @@ const ActionRow kActions[] = {
     {"file.organize", L"按计划整理文件", L"Organize files by a plan", L"文件",
      L"{folder?, groups?: [{name, items}], moves?: [{item, dest}]}",
      L"整理 移动 分组 organize move", Kind::FileOrganize, ShortcutCommand::None, 0, "move"},
+    {"cloud.keep", L"始终保留在此设备上", L"Always keep on this device", L"云文件", L"{paths?}",
+     L"云 保留 下载 脱机 cloud keep", Kind::CloudKeep, ShortcutCommand::None, 0, "system"},
+    {"cloud.free", L"释放空间（仅在线可用）", L"Free up space", L"云文件", L"{paths?}",
+     L"云 释放 空间 在线 cloud free", Kind::CloudFree, ShortcutCommand::None, 0, "system"},
+    {"preview.cloud_download", L"下载云文件", L"Download the cloud file", L"预览", L"{path?}",
+     L"云 下载 脱机 预览 cloud download", Kind::CloudDownload, ShortcutCommand::None, 0,
+     "system"},
+    {"smartview.save", L"保存智能视图", L"Save a smart view", L"视图", L"{name?}",
+     L"智能 视图 保存 筛选 排序 smart view save", Kind::SmartViewSave, ShortcutCommand::None,
+     0, "organize"},
 
     // 比较
     {"compare.side_by_side", L"并排比较两个文件夹", L"Compare two folders side by side", L"文件", L"",
@@ -1319,6 +1336,119 @@ bool RunStep(AppState& s, const ActionRow& row, const json::Value& act, std::wst
             data->set("groups", static_cast<int64_t>(plan.groups.size()));
             data->set("moved", static_cast<int64_t>(plan.total));
             data->set("queued", static_cast<int64_t>(queued));
+        }
+        return true;
+    }
+    case Kind::CloudKeep:
+    case Kind::CloudFree: {
+        std::vector<std::wstring> paths;
+        if (const json::Value* list = act.find("paths"); list && list->is_array()) {
+            for (const json::Value& raw : list->items())
+                paths.push_back(json::Wide(raw.as_string()));
+        }
+        if (paths.empty()) paths = SelectedPaths(s);
+        if (paths.empty()) {
+            const std::wstring folder = CurrentFolderPath(s);
+            if (!folder.empty()) paths.push_back(folder);
+        }
+        if (paths.empty()) {
+            error = L"select at least one item first";
+            return false;
+        }
+        const bool keep = row.kind == Kind::CloudKeep;
+        size_t changed = 0;
+        for (const std::wstring& path : paths) {
+            const DWORD attrs = GetFileAttributesW(path.c_str());
+            if (attrs == INVALID_FILE_ATTRIBUTES) continue;
+            DWORD next = attrs;
+            if (keep) {
+                next |= FILE_ATTRIBUTE_PINNED;
+                next &= ~FILE_ATTRIBUTE_UNPINNED;
+            } else {
+                next |= FILE_ATTRIBUTE_UNPINNED;
+                next &= ~FILE_ATTRIBUTE_PINNED;
+            }
+            if (next == attrs) continue;
+            if (SetFileAttributesW(path.c_str(), next)) {
+                SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, path.c_str(), nullptr);
+                ++changed;
+            }
+        }
+        if (!changed) {
+            error = L"the items are not cloud placeholders (or already match)";
+            return false;
+        }
+        if (data) data->set("changed", static_cast<int64_t>(changed));
+        return true;
+    }
+    case Kind::CloudDownload: {
+        std::wstring path = json::Wide(act.get_string("path"));
+        if (path.empty()) {
+            const std::vector<std::wstring> selection = SelectedPaths(s);
+            if (!selection.empty()) path = selection.front();
+        }
+        if (path.empty()) {
+            error = L"no file to download";
+            return false;
+        }
+        std::thread([path] {
+            HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                                      FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (file == INVALID_HANDLE_VALUE) return;
+            char buffer[64 * 1024];
+            DWORD read = 0;
+            ReadFile(file, buffer, sizeof(buffer), &read, nullptr);
+            CloseHandle(file);
+        }).detach();
+        if (data) data->set("started", true);
+        return true;
+    }
+    case Kind::SmartViewSave: {
+        app::Tab* tab = ActiveTab(s);
+        if (!tab || tab->current_path.empty()) {
+            error = L"no folder is open";
+            return false;
+        }
+        const std::wstring root =
+            path::StripExtendedPathPrefix(fs::NormalizePath(tab->current_path));
+        std::wstring name = json::Wide(act.get_string("name"));
+        if (name.empty()) {
+            name = app::TabTitle(tab->current_path);
+            if (!tab->filter_text.empty()) name += L" · " + tab->filter_text;
+        }
+        LayoutTab* layout = ActiveLayout(s);
+        std::vector<std::wstring> panes;
+        std::vector<ui::ViewMode> views;
+        if (layout) {
+            for (app::Pane* pane : layout->VisiblePanes()) {
+                if (!pane) continue;
+                app::Tab* pane_tab = pane->ActiveTab();
+                if (!pane_tab) continue;
+                panes.push_back(
+                    path::StripExtendedPathPrefix(fs::NormalizePath(pane_tab->current_path)));
+                views.push_back(pane_tab->view_mode);
+            }
+        }
+        const int index = s.places.PinWorkspace(
+            root, name, layout ? static_cast<int>(layout->layout) : 0, panes, views);
+        if (index < 0 || static_cast<size_t>(index) >= s.places.workspaces.size()) {
+            error = L"could not save the smart view";
+            return false;
+        }
+        app::Workspace& workspace = s.places.workspaces[static_cast<size_t>(index)];
+        workspace.smart_sort_column = static_cast<int>(tab->sort_column);
+        workspace.smart_sort_direction =
+            tab->sort_direction == ui::SortDirection::Desc ? 1 : 0;
+        workspace.smart_group_by = tab->group_by;
+        workspace.smart_view_mode = static_cast<int>(tab->view_mode);
+        workspace.smart_wall = tab->wall;
+        workspace.smart_filter = tab->filter_text;
+        s.places.Save();
+        if (data) {
+            data->set("ok", true);
+            data->set("name", json::Utf8(name));
+            data->set("folder", json::Utf8(root));
         }
         return true;
     }

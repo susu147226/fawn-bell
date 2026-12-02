@@ -25,6 +25,7 @@ enum AiHit : int {
     kAiServerToggleBase = 600,
     kAiServerRemoveBase = 700,
     kAiServerOpenConfig = 800,
+    kAiServerAdd = 801,
     kAiRowLimit = 99,
 };
 
@@ -97,7 +98,8 @@ struct AiPageLayout {
     D2D1_RECT_F main_card{}, enable_row{}, toggle{}, setup_row{}, copy{}, broken{};
     D2D1_RECT_F groups_section{}, groups_card{}, groups_foot{};
     std::vector<D2D1_RECT_F> groups, group_toggles;
-    D2D1_RECT_F servers_section{}, servers_card{}, servers_empty{}, servers_open{};
+    D2D1_RECT_F servers_section{}, servers_card{}, servers_empty{}, servers_open{},
+        servers_add{};
     std::vector<D2D1_RECT_F> servers, server_toggles, server_removes;
     D2D1_RECT_F apps_section{}, apps_card{}, apps_empty{};
     std::vector<AiClientRowLayout> clients;

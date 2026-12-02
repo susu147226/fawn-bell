@@ -205,6 +205,24 @@ void OpenWorkspace(AppState& s, int index) {
         }
         RememberPath(s, w.root);
     }
+    if (w.smart_sort_column >= 0) {
+        // A smart view pin: restore the folder's sorting, grouping, view and
+        // filter on every visible pane.
+        for (app::Pane* pane : LiveLayout(s).VisiblePanes()) {
+            app::Tab* tab = pane ? pane->ActiveTab() : nullptr;
+            if (!tab) continue;
+            tab->sort_column =
+                static_cast<ui::SortColumn>(std::clamp(w.smart_sort_column, 0, 6));
+            tab->sort_direction =
+                w.smart_sort_direction == 1 ? ui::SortDirection::Desc : ui::SortDirection::Asc;
+            if (w.smart_group_by >= 0) tab->group_by = w.smart_group_by;
+            if (w.smart_view_mode >= 0)
+                tab->view_mode = static_cast<ui::ViewMode>(std::clamp(w.smart_view_mode, 0, 7));
+            tab->wall = w.smart_wall;
+            tab->filter_text = w.smart_filter;
+            ++tab->view_generation;
+        }
+    }
     s.places.Save();
     for (const auto& n : s.places.networks) WarmupUnc(s, n.unc);
     for (const auto& pth : w.pane_paths) WarmupUnc(s, pth);

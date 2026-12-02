@@ -158,6 +158,7 @@ void MainRenderer::DrawSettingsAi(const WindowViewModel& vm, const D2D1_RECT_F& 
 
         // 外部 MCP 服务器.
         text(ai_text::ServersSection(), o.servers_section);
+        button(o.servers_add, ai_text::ServerAdd(), kAiServerAdd);
         button(o.servers_open, ai_text::ServersOpen(), kAiServerOpenConfig);
         card(o.servers_card);
         if (v->servers.empty()) empty_text(o.servers_empty, ai_text::ServersEmpty());

@@ -442,6 +442,12 @@ bool PlacesCatalog::Load() {
         w.layout = luling::json::ExtractInt(block, L"layout");
         w.pane_paths = luling::json::ExtractStringArray(block, L"panes");
         w.expanded = luling::json::ExtractBool(block, L"expanded", true);
+        w.smart_sort_column = luling::json::ExtractInt(block, L"smart_sort_column", -1);
+        w.smart_sort_direction = luling::json::ExtractInt(block, L"smart_sort_direction", 0);
+        w.smart_group_by = luling::json::ExtractInt(block, L"smart_group_by", -1);
+        w.smart_view_mode = luling::json::ExtractInt(block, L"smart_view_mode", -1);
+        w.smart_wall = luling::json::ExtractBool(block, L"smart_wall", false);
+        w.smart_filter = luling::json::ExtractString(block, L"smart_filter");
         for (const auto& value : luling::json::ExtractStringArray(block, L"views"))
             w.pane_views.push_back(ui::ParseViewMode(value));
         while (w.pane_views.size() < w.pane_paths.size())
@@ -727,9 +733,18 @@ bool PlacesCatalog::SaveSnapshotFile(const SaveSnapshot& snapshot) {
         std::wstring name, root;
         luling::json::Escape(w.name, name);
         luling::json::Escape(w.root, root);
+        std::wstring smart_filter;
+        luling::json::Escape(w.smart_filter, smart_filter);
         f << L"    {\"name\":\"" << name << L"\",\"root\":\"" << root
           << L"\",\"layout\":" << w.layout
-          << L",\"expanded\":" << (w.expanded ? L"true" : L"false") << L",\"panes\":";
+          << L",\"expanded\":" << (w.expanded ? L"true" : L"false")
+          << L",\"smart_sort_column\":" << w.smart_sort_column
+          << L",\"smart_sort_direction\":" << w.smart_sort_direction
+          << L",\"smart_group_by\":" << w.smart_group_by
+          << L",\"smart_view_mode\":" << w.smart_view_mode
+          << L",\"smart_wall\":" << (w.smart_wall ? L"true" : L"false")
+          << L",\"smart_filter\":\"" << smart_filter << L"\""
+          << L",\"panes\":";
         writeArr(w.pane_paths);
         std::vector<std::wstring> views;
         views.reserve(w.pane_views.size());

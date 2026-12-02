@@ -8,6 +8,7 @@
 #include "ai_providers.h"
 #include "ai_settings.h"
 #include "ai_settings_edits.h"
+#include "ai_tools_mcp.h"
 #include "app_internal.h"
 #include "../common/json_value.h"
 #include "../ui/ai_model_view.h"
@@ -16,6 +17,7 @@
 #include <windows.h>
 #include <shellapi.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 
@@ -165,6 +167,31 @@ void HandleAiSettings(AppState& s, int hit) {
         }
     } else if (hit == ui::kAiServerOpenConfig) {
         OpenAiConfigFile(s);
+    } else if (hit == ui::kAiServerAdd) {
+        app::ai::ExternalMcpServer server;
+        for (int n = 1; n < 1000; ++n) {
+            const std::string name = "server-" + std::to_string(n);
+            const bool used = std::any_of(st.assistant.mcp_servers.begin(),
+                                          st.assistant.mcp_servers.end(),
+                                          [&](const app::ai::ExternalMcpServer& existing) {
+                                              return existing.name == name;
+                                          });
+            if (!used) {
+                server.name = name;
+                break;
+            }
+        }
+        if (server.name.empty()) server.name = "server";
+        server.transport = "stdio";
+        server.enabled = false;
+        st.assistant.mcp_servers.push_back(std::move(server));
+        changed = true;
+        s.notification_toast.Show(
+            s.hwnd, l10n::Pick(L"已添加 MCP 服务器", L"MCP server added"),
+            l10n::Pick(L"在 ai.json 里填写它的名称和启动命令。",
+                       L"Fill in its name and launch command in ai.json."),
+            false);
+        OpenAiConfigFile(s);
     } else if (hit >= ui::kAiClientAllowBase && hit < ui::kAiClientAllowBase + 99) {
         const size_t index = static_cast<size_t>(hit - ui::kAiClientAllowBase);
         if (index < st.clients.size()) {
@@ -195,6 +222,12 @@ void HandleAiSettings(AppState& s, int hit) {
         }
     }
     if (changed) (void)app::ai::SaveSettings(st);
+    if (hit == ui::kAiServerAdd ||
+        (hit >= ui::kAiServerToggleBase && hit < ui::kAiServerToggleBase + 99) ||
+        (hit >= ui::kAiServerRemoveBase && hit < ui::kAiServerRemoveBase + 99)) {
+        // The next assistant turn sees the edited server list at once.
+        app::ai::EnsureExternalMcpDiscovered();
+    }
     if (s.hwnd) InvalidateRect(s.hwnd, nullptr, FALSE);
 }
 
