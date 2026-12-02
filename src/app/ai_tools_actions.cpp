@@ -28,6 +28,7 @@
 #include "../common/localization.h"
 #include "../fs/fs_enum.h"
 #include "../index/filename_pinyin.h"
+#include "../index/index_client.h"
 #include "../ops/ops_manager.h"
 
 #include <windows.h>
@@ -93,6 +94,9 @@ enum class Kind {
     KeymapSet,      // keymap.set {command, key}
     ShellVerbs,     // shell.verbs {path?, ext?}
     ShellRunVerb,   // shell.run_verb {path, verb}
+    SettingsRead,   // settings.read
+    SettingsSet,    // settings.set {key, value}
+    IndexStatus,    // index.status
 };
 
 struct ActionRow {
@@ -272,7 +276,7 @@ const ActionRow kActions[] = {
      L"选择 通配符 模式 扩展名 wildcard pattern", Kind::SelectPattern, ShortcutCommand::None, 0,
      "view"},
     {"select.items", L"按条件选择", L"Select items by rules", L"选择",
-     L"{name, extensions, type: folder|document|image|video|audio|archive|code, modified, size, items, mode: replace|add|remove}",
+     L"{name, extensions, type: folder|document|image|video|audio|archive|code, modified, size, items, tag, selected, mode: replace|add|remove}",
      L"选择 筛选 通配 扩展名 类型 日期 大小 select filter items", Kind::SelectItems, ShortcutCommand::None,
      0, "view"},
 
@@ -383,6 +387,12 @@ const ActionRow kActions[] = {
     {"preview.step", L"预览上一项/下一项", L"Step the preview", L"预览", L"{direction: next|prev}",
      L"预览 切换 上一项 下一项 preview next previous", Kind::PreviewStep, ShortcutCommand::None,
      0, "view"},
+    {"settings.read", L"读取设置", L"Read the settings", L"设置", L"",
+     L"设置 读取 选项 preferences read settings", Kind::SettingsRead, ShortcutCommand::None, 0,
+     "read"},
+    {"settings.set", L"修改设置", L"Change a setting", L"设置", L"{key, value}",
+     L"设置 修改 主题 语言 行高 settings set theme language", Kind::SettingsSet,
+     ShortcutCommand::None, 0, "view"},
     {"keymap.read", L"读取快捷键", L"Read the shortcuts", L"快捷键", L"{command?}",
      L"快捷键 读取 绑定 keymap read shortcut", Kind::KeymapRead, ShortcutCommand::None, 0, "read"},
     {"keymap.set", L"设置快捷键", L"Set a shortcut", L"快捷键", L"{command, key}",
@@ -395,6 +405,8 @@ const ActionRow kActions[] = {
     {"index.install_full", L"安装完整索引", L"Install the full index", L"搜索", L"",
      L"索引 安装 完整 index install full", Kind::Command, ShortcutCommand::None, CmdInstallFullIndex,
      "system"},
+    {"index.status", L"索引状态", L"Index status", L"搜索", L"",
+     L"索引 状态 进度 index status progress", Kind::IndexStatus, ShortcutCommand::None, 0, "read"},
 
     // 磁盘与网络
     {"drive.eject", L"弹出磁盘", L"Eject the drive", L"磁盘", L"",
@@ -882,6 +894,26 @@ bool RunSelectItems(AppState& s, const json::Value& act, std::wstring& error) {
 
     const std::wstring name = Lower(json::Wide(act.get_string("name")));
     const std::string type = act.get_string("type");
+    const std::wstring tag_ref = json::Wide(act.get_string("tag"));
+    app::TagId tag_id;
+    if (!tag_ref.empty()) {
+        tag_id = s.places.ResolveTagRef(tag_ref);
+        if (tag_id.empty()) {
+            error = L"no such tag";
+            return false;
+        }
+    }
+    const json::Value* selected_arg = act.find("selected");
+    bool filter_selected = false;
+    bool want_selected = false;
+    if (selected_arg) {
+        if (!selected_arg->is_bool()) {
+            error = L"selected must be true or false";
+            return false;
+        }
+        filter_selected = true;
+        want_selected = selected_arg->as_bool();
+    }
     std::vector<std::wstring> exts;
     if (const json::Value* list = act.find("extensions"); list && list->is_array()) {
         for (const json::Value& raw : list->items()) {
@@ -999,6 +1031,17 @@ bool RunSelectItems(AppState& s, const json::Value& act, std::wstring& error) {
     for (size_t i = 0; i < tab->snapshot->size(); ++i) {
         const fs::DirEntry& e = (*tab->snapshot)[i];
         if (!name.empty() && Lower(e.name).find(name) == std::wstring::npos) continue;
+        if (!tag_id.empty()) {
+            const std::wstring full =
+                e.full_path.empty() ? JoinLeaf(tab->current_path, e.name) : e.full_path;
+            if (!s.places.PathHasTag(full, s.places.FindTagIndex(tag_id))) continue;
+        }
+        if (filter_selected) {
+            const int index = static_cast<int>(i);
+            const bool is_selected =
+                tab->all_selected || tab->IsSelected(index) || tab->selected_index == index;
+            if (is_selected != want_selected) continue;
+        }
         if (!matches_type(e)) continue;
         if (!exts.empty() && e.is_dir) continue;
         if (!exts.empty()) {
@@ -1591,6 +1634,85 @@ bool RunStep(AppState& s, const ActionRow& row, const json::Value& act, std::wst
             return false;
         }
         s.ops.ExecuteVerb(path, verb);
+        return true;
+    }
+    case Kind::SettingsRead: {
+        if (!data) return true;
+        data->set("theme", s.appPrefs.theme_mode == 1 ? "light"
+                        : s.appPrefs.theme_mode == 2 ? "dark"
+                                                     : "system");
+        data->set("row_height", s.appPrefs.row_height <= 28 ? "compact"
+                              : s.appPrefs.row_height >= 40 ? "roomy"
+                                                            : "standard");
+        data->set("language", json::Utf8(s.appPrefs.language));
+        data->set("show_hidden", s.appPrefs.show_hidden_files);
+        data->set("show_protected", s.appPrefs.show_protected_os_files);
+        data->set("show_performance", s.appPrefs.show_status_performance);
+        data->set("list_smart_date", s.appPrefs.list_smart_date);
+        data->set("list_zebra_rows", s.appPrefs.list_zebra_rows);
+        data->set("list_size_bar", s.appPrefs.list_size_bar);
+        return true;
+    }
+    case Kind::SettingsSet: {
+        const std::wstring key = json::Wide(act.get_string("key"));
+        const std::wstring value = json::Wide(act.get_string("value"));
+        auto true_value = [&] {
+            return value == L"true" || value == L"1" || value == L"on" || value == L"yes";
+        };
+        bool applied = false;
+        if (key == L"theme") {
+            SetThemeMode(s, value == L"light" ? 1 : value == L"dark" ? 2 : 0);
+            applied = true;
+        } else if (key == L"row_height") {
+            s.settings.RowHeight(value == L"compact" ? 0 : value == L"roomy" ? 2 : 1);
+            applied = true;
+        } else if (key == L"language") {
+            s.settings.Language(value);
+            applied = true;
+        } else {
+            int toggle = -1;
+            bool current = false;
+            if (key == L"show_hidden") { toggle = 5; current = s.appPrefs.show_hidden_files; }
+            else if (key == L"show_protected") { toggle = 16; current = s.appPrefs.show_protected_os_files; }
+            else if (key == L"show_performance") { toggle = 4; current = s.appPrefs.show_status_performance; }
+            else if (key == L"list_smart_date") { toggle = 17; current = s.appPrefs.list_smart_date; }
+            else if (key == L"list_zebra_rows") { toggle = 18; current = s.appPrefs.list_zebra_rows; }
+            else if (key == L"list_size_bar") { toggle = 19; current = s.appPrefs.list_size_bar; }
+            if (toggle >= 0 && true_value() != current) s.settings.ToggleUi(toggle);
+            applied = toggle >= 0;
+        }
+        if (!applied) {
+            error = L"unknown setting (theme, row_height, language, show_hidden, show_protected, "
+                    L"show_performance, list_smart_date, list_zebra_rows, list_size_bar)";
+            return false;
+        }
+        if (data) {
+            data->set("key", json::Utf8(key));
+            data->set("value", json::Utf8(value));
+        }
+        return true;
+    }
+    case Kind::IndexStatus: {
+        if (!data) return true;
+        data->set("service_installed", s.index.ServiceInstalled());
+        data->set("connected", s.index.Connected());
+        data->set("service_mode", s.index.ServiceMode());
+        data->set("status", json::Utf8(s.index.Status()));
+        json::Value volumes = json::Value::Array();
+        for (const index::VolumeInfo& volume : s.index.Volumes()) {
+            json::Value volume_row = json::Value::Object();
+            volume_row.set("id", json::Utf8(volume.id));
+            volume_row.set("label", json::Utf8(volume.label));
+            volume_row.set("mount", json::Utf8(volume.mount_point));
+            volume_row.set("enabled", volume.enabled);
+            volume_row.set("online", volume.online);
+            volume_row.set("indexed_items", static_cast<int64_t>(volume.indexed_items));
+            volume_row.set("progress", static_cast<int64_t>(volume.progress));
+            volume_row.set("state", json::Utf8(volume.state));
+            if (!volume.error.empty()) volume_row.set("error", json::Utf8(volume.error));
+            volumes.push(std::move(volume_row));
+        }
+        data->set("volumes", std::move(volumes));
         return true;
     }
     }

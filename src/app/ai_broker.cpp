@@ -7,6 +7,7 @@
 #include "ai_rename.h"
 #include "ai_settings.h"
 #include "ai_tools.h"
+#include "ai_tools_cleanup.h"
 #include "ai_write.h"
 #include "app_internal.h"
 #include "app_runtime.h"
@@ -99,13 +100,14 @@ void AppendActivity(const std::wstring& client, const std::string& tool, bool ok
 
 std::string GroupForTool(const std::string& tool) {
     if (tool == "get_state" || tool == "list_folder" || tool == "reveal" ||
-        tool == "list_tabs" || tool == "open_tab" || tool == "get_settings")
+        tool == "list_tabs" || tool == "open_tab" || tool == "get_settings" ||
+        tool == "find_cleanup" || tool == "find_actions")
         return "view";
     if (tool == "organize_files") return "organize";
     if (tool == "rename_files") return "rename";
     if (tool == "delete_files") return "delete";
     if (tool == "copy_files" || tool == "move_files" || tool == "create_folder" ||
-        tool == "undo_last")
+        tool == "undo_last" || tool == "run_actions")
         return "files";
     if (tool == "set_setting") return "settings";
     return {};
@@ -789,6 +791,17 @@ ToolOutcome Execute(AppState* s, const std::wstring& client, const std::string& 
         }
         std::atomic<bool> cancelled{false};
         return app::ai::RunToolOnWorker(*s, tool, args, cancelled);
+    }
+    if (tool == "find_cleanup") {
+        std::atomic<bool> cancelled{false};
+        return app::ai::RunFindCleanup(args, cancelled);
+    }
+    if (tool == "find_actions" || tool == "run_actions") {
+        app::ai::BrokerUiCall call;
+        call.kind = app::ai::BrokerUiCall::Kind::ReadState;
+        call.tool = tool;
+        call.args = args;
+        return CallUi(s, call);
     }
     if (tool == "reveal" || tool == "open_tab") return RunNavigate(s, tool, args);
     if (tool == "list_tabs") return RunListTabs(s);
