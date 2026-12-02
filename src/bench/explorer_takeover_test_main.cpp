@@ -86,12 +86,12 @@ int main() {
 
     {
         luling::app::ExplorerWindowTakeover takeover(host, kTakeoverMessage);
-        std::wstring command = L"/select,\"" + file + L"\"";
         STARTUPINFOW si{sizeof(si)};
         PROCESS_INFORMATION pi{};
         std::wstring exe;
         wchar_t windows[MAX_PATH]{};
         if (GetWindowsDirectoryW(windows, MAX_PATH)) exe = std::wstring(windows) + L"\\explorer.exe";
+        std::wstring command = L"\"" + exe + L"\" /n,/select,\"" + file + L"\"";
         if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
                             &si, &pi))
             return 1;

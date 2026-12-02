@@ -192,12 +192,21 @@ bool TestFallback() {
         const std::function<bool(const void*, DWORD)>&, UpdateError& result, DWORD& code) {
         ++calls; result = UpdateError::Network; code = ERROR_TIMEOUT; return false;
     };
-    passed &= Report("all sources failing stops after three attempts", !ReadUpdateWithFallback(url, 1024,
-        cancelled, reset, consume, category, error, reader) && calls == 3 && error == ERROR_TIMEOUT);
+    passed &= Report("all sources failing stops after two rounds", !ReadUpdateWithFallback(url, 1024,
+        cancelled, reset, consume, category, error, reader) && calls == 6 && error == ERROR_TIMEOUT);
     calls = 0;
     passed &= Report("custom update hosts never use public accelerator", !ReadUpdateWithFallback(
         L"https://updates.example.test/manifest.json", 1024, cancelled, reset, consume, category, error,
-        reader) && calls == 1);
+        reader) && calls == 2);
+    calls = 0;
+    reader = [&](std::wstring_view, uint64_t, const std::atomic<bool>&,
+        const std::function<bool(const void*, DWORD)>& sink, UpdateError& result, DWORD& code) {
+        ++calls;
+        if (calls <= 3) { result = UpdateError::Network; code = ERROR_TIMEOUT; return false; }
+        return sink("late", 4);
+    };
+    passed &= Report("a second round retries every source", ReadUpdateWithFallback(url, 1024,
+        cancelled, reset, consume, category, error, reader) && calls == 4 && output == "late");
     for (const auto failure : {UpdateError::LocalIo, UpdateError::ResponseTooLarge, UpdateError::InsecureUrl,
                               UpdateError::InvalidSignature}) {
         calls = 0;

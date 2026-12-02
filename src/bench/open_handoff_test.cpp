@@ -67,13 +67,15 @@ int main() {
         lease.path = L"C:\\source";
         lease.generation = 42;
         lease.names = {L"b.txt", L"a.txt"};
-        Check(!lease.Complete(lease.path, 41, true, lease.names, 20) && handoff->state == S::Pending,
+        Check(!lease.RecordListing(lease.path, 41, true, lease.names) && handoff->state == S::Pending,
               "stale generation cannot acknowledge navigation");
-        Check(lease.Complete(lease.path, 42, true, {L"a.txt", L"b.txt"}, 30),
-              "fresh enumeration and exact restored selection acknowledge navigation");
+        Check(lease.RecordListing(lease.path, 42, true, {L"a.txt", L"b.txt"}),
+              "fresh enumeration and exact restored selection record the page");
+        Check(lease.Present(30) && handoff->state == S::Ready,
+              "presenting the recorded page lets the source close");
+        Check(handoff->ClaimClose(40) && handoff->ConfirmClose(true) && handoff->state == S::Closed,
+              "acknowledged handoff confirms the source close");
     }
-    Check(handoff->state == S::Cancelled && !handoff->ClaimClose(40),
-          "closing tab after acknowledgement cancels unconsumed close");
     handoff = std::make_shared<ExplorerHandoff>(1000);
     {
         ExplorerNavigationLease lease;
@@ -81,7 +83,7 @@ int main() {
         lease.path = L"C:\\source";
         lease.generation = 1;
         lease.names = {L"missing.txt"};
-        Check(!lease.Complete(lease.path, 1, true, {}, 10) && handoff->state == S::Cancelled,
+        Check(!lease.RecordListing(lease.path, 1, true, {}) && handoff->state == S::Cancelled,
               "missing selected item preserves Explorer");
     }
     handoff = std::make_shared<ExplorerHandoff>(1000);
@@ -90,7 +92,7 @@ int main() {
         lease.handoff = handoff;
         lease.path = L"C:\\source";
         lease.generation = 1;
-        Check(!lease.Complete(lease.path, 1, false, {}, 10) && !handoff->Ready(20),
+        Check(!lease.RecordListing(lease.path, 1, false, {}) && !handoff->Ready(20),
               "enumeration failure cannot be revived by late success");
     }
     ExplorerHandoff expired(50);
@@ -102,7 +104,7 @@ int main() {
         lease.handoff = handoff;
         lease.path = L"C:\\source";
         lease.generation = 1;
-        Check(!lease.Complete(L"C:\\elsewhere", 1, true, {}, 10) && handoff->state == S::Cancelled,
+        Check(!lease.RecordListing(L"C:\\elsewhere", 1, true, {}) && handoff->state == S::Cancelled,
               "navigation replacement cannot acknowledge the old source");
     }
     ExplorerHandoff ready_expired(50);
