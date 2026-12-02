@@ -162,7 +162,7 @@ void LayoutEdit(AppState& s) {
     // Show the EDIT in both modes: the drawn card sits in client coordinates.
     const bool any = a.open && s.renderer.AiPanel().Visible();
     const bool menu_fading = !a.menu_open && ui::motion::NowMs() - a.menu_closed_at < kMenuFadeMs;
-    const bool menu_covers = a.menu_open || menu_fading;
+    const bool menu_covers = a.menu_open || menu_fading || s.renderer.AiPanel().VoicePopupVisible();
     const D2D1_RECT_F r = s.renderer.AiPanel().InputRect();
     if (!any || menu_covers || r.right <= r.left || r.bottom <= r.top) {
         const bool was = a.edit_visible;

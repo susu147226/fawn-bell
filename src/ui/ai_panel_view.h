@@ -731,6 +731,9 @@ public:
     // 语音识别连接 card: the address (0) or key (1) field's text box when it
     // takes an EDIT this frame.
     bool VoiceFieldRect(int field, D2D1_RECT_F& rect) const;
+    // The voice menu or card is up, or still fading out: both overlap the
+    // composer, so its EDIT must step aside while they show.
+    bool VoicePopupVisible() const;
     // Where a voice dropdown opens: the card's model box (VoiceModel) or the
     // menu's microphone box (VoiceMicPick), last frame.
     bool VoiceAnchor(AiPanelPart part, D2D1_RECT_F& rect) const;

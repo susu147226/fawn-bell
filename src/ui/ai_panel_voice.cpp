@@ -99,6 +99,10 @@ int AiPanelView::InputLines(const AiPanelViewModel& vm) const {
     return vm.composer_lines + (voice_ && voice_->extra_line ? 1 : 0);
 }
 
+bool AiPanelView::VoicePopupVisible() const {
+    return voice_ && (voice_->menu_view != nullptr || voice_->card_view != nullptr);
+}
+
 bool AiPanelView::VoiceFieldRect(int field, D2D1_RECT_F& rect) const {
     if (!voice_ || !drawn_ || !open_) return false;
     if (field == 0 && voice_->url_place) { rect = voice_->url_text; return true; }

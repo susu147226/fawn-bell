@@ -659,7 +659,7 @@ void AiVoiceFill(AppState& s, ui::AiVoiceView& out) {
         menu->pause_heading = Pick(L"停顿多久算说完", L"Pause that ends a sentence");
         menu->pauses = {Pick(L"1 秒", L"1 second"), Pick(L"2 秒", L"2 seconds"), Pick(L"手动", L"Manual")};
         menu->pause = u.prefs.pause;
-        menu->note = Pick(L"只在点麦克风时录音，音频在本机识别后即丢弃。",
+        menu->note = Pick(L"只在点麦克风时录音，识别后即丢弃。",
                           L"Records only while listening; audio is discarded after recognition.");
         out.menu = std::move(menu);
     }
