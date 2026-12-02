@@ -394,8 +394,11 @@ private:
         if (!pid || pid == GetCurrentProcessId() || !IsExplorerProcess(pid)) return;
         // Claim the entry before the cross-thread call can dispatch more events.
         veiled_[hwnd] = GetTickCount64();
+        // Whether the first frame was already on screen when the event arrived.
+        const bool was_visible = IsWindowVisible(hwnd) != FALSE;
         const bool veiled = VeilExplorerWindow(hwnd);
-        TraceShellWindows(L"takeover: veil hwnd=%p pid=%lu ok=%d", hwnd, pid, veiled ? 1 : 0);
+        TraceShellWindows(L"takeover: veil hwnd=%p pid=%lu ok=%d visible=%d", hwnd, pid,
+                          veiled ? 1 : 0, was_visible ? 1 : 0);
         if (!veiled) veiled_.erase(hwnd);
         UpdateTimer();
     }

@@ -1,6 +1,7 @@
 // explorer_window_veil.cpp — see explorer_window_veil.h.
 #include "explorer_window_veil.h"
 
+#include <dwmapi.h>
 #include <cwchar>
 
 namespace luling::app {
@@ -27,6 +28,10 @@ bool VeilExplorerWindow(HWND hwnd) noexcept {
     if (!style || (style & WS_EX_LAYERED)) return false;
     // Mark first: a crash after this point is recoverable by the marker.
     if (!SetPropW(hwnd, kVeilProperty, kVeiledWithoutLayer)) return false;
+    // Cloak through DWM first: it hides the window without waiting for the
+    // Explorer UI thread, which is still busy creating the frame.
+    const BOOL cloak = TRUE;
+    DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &cloak, sizeof(cloak));
     // SetWindowLongPtr returns the previous (non-zero) style on success.
     const bool layered = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED) != 0 &&
                          SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
@@ -39,6 +44,10 @@ bool VeilExplorerWindow(HWND hwnd) noexcept {
 
 void UnveilExplorerWindow(HWND hwnd) noexcept {
     if (!IsExplorerWindowVeiled(hwnd)) return;
+    // Uncloak while the window is still fully transparent, then restore the
+    // style, so the first composited frame is already at full opacity.
+    const BOOL cloak = FALSE;
+    DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &cloak, sizeof(cloak));
     const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     if (style & WS_EX_LAYERED) {
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style & ~WS_EX_LAYERED);
