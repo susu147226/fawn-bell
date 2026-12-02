@@ -186,6 +186,7 @@ void UnregisterAssocChangeNotify() {
 #include "tray_reveal.h"
 #include "default_file_manager.h"
 #include "shell_window_sync.h"
+#include "explorer_window_veil.h"
 #include <commctrl.h>
 #include <dbt.h> // WM_DEVICECHANGE / DEV_BROADCAST_HDR
 
@@ -297,6 +298,9 @@ void Render(AppState& s) {
         hidden_frame[0] == L'1';
     // An occluded flip chain advances to an unpainted buffer after Present.
     if (!hidden_capture) s.compositor.Present();
+    // The takeover closes an Explorer source only after the page it opened has
+    // actually been presented in this Luling window.
+    if (!hidden_capture) CompleteExplorerPresentation(s);
     const auto present_end = std::chrono::steady_clock::now();
     s.timing.present_ms = std::chrono::duration<double, std::milli>(present_end - present_start).count();
 
@@ -2834,7 +2838,9 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             RecordP1StartupRollback(*s);
 #endif
             s->framePump.Stop();
-            StopShellWindows(*s);
+            // Shell registrations and the takeover are process-level: the
+            // remaining windows keep using them until the last one goes.
+            if (last_window) StopShellWindows(*s);
             ShutdownDetailsSizeWalk(*s);
             CancelSidebarRefresh(*s);
             if (last_window) {
@@ -3670,6 +3676,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int nCmdShow) {
         });
     if (!host_created) return 1;
     state.core.service_window = state.core.host.Hwnd();
+    // A previous Luling may have crashed while an Explorer window was veiled;
+    // restore it even when the takeover is off now.
+    app::UnveilAbandonedExplorerWindows();
     diagnostics::DebugLog("app", L"host ready");
 
     WNDCLASSEXW wc{};

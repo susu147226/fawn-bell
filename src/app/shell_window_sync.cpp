@@ -5,10 +5,13 @@
 #include "app_navigation.h"
 #include "app_runtime.h"
 #include "app_state.h"
+#include "shell_window_registry.h"
+#include "window_registry.h"
 #include "../common/path_utils.h"
 
 #include <shlobj.h>
 #include <algorithm>
+#include <atomic>
 
 namespace luling {
 namespace {
@@ -40,8 +43,14 @@ bool ExplorerTakeoverEnabled(const AppState& s) {
 void SyncExplorerTakeover(AppState& s) {
     const bool enabled = ExplorerTakeoverEnabled(s);
     if (enabled && !s.explorer_takeover) {
-        s.explorer_takeover = std::make_unique<app::ExplorerWindowTakeover>(s.hwnd, WM_EXPLORER_TAKEOVER);
+        // The hidden host window outlives every UI window and routes the
+        // request to the most recent one, so closing a window never takes the
+        // takeover down for the others.
+        const HWND target = s.core.host.Hwnd() ? s.core.host.Hwnd() : s.hwnd;
+        app::TraceShellWindows(L"takeover: created, target=%p isolated=%d", target, s.isolatedTest ? 1 : 0);
+        s.explorer_takeover = std::make_unique<app::ExplorerWindowTakeover>(target, WM_EXPLORER_TAKEOVER);
     } else if (!enabled && s.explorer_takeover) {
+        app::TraceShellWindows(L"takeover: stopped (setting)");
         s.explorer_takeover->Stop();
         s.explorer_takeover.reset();
     }
@@ -89,15 +98,25 @@ void AddNameToSelection(AppState& s, app::Tab& tab, const std::wstring& name) {
 } // namespace
 
 void SyncShellWindows(AppState& s) {
+    {
+        static std::atomic<bool> traced{false};
+        if (!traced.exchange(true))
+            app::TraceShellWindows(L"sync first frame: takeover=%d shell=%d", ExplorerTakeoverEnabled(s) ? 1 : 0,
+                                   ShellWindowsEnabled(s) ? 1 : 0);
+    }
     SyncExplorerTakeover(s);
     std::vector<app::ShellWindowEntry> wanted;
     if (ShellWindowsEnabled(s)) {
-        ForEachPane(s, [&](app::Pane& pane) {
-            const app::Tab* tab = pane.ActiveTab();
-            if (!tab) return;
-            // The fs layer's \\?\ paths mean nothing to the shell.
-            std::wstring folder = path::StripExtendedPathPrefix(tab->current_path);
-            if (app::IsShellWindowPath(folder)) wanted.push_back({PaneKey(pane), std::move(folder)});
+        // Process-wide: every window's panes, each under its own window, so
+        // whichever window syncs cannot revoke the others' registrations.
+        app::ForEachWindowSharingCore(s, [&](AppState& w) {
+            ForEachPane(w, [&](app::Pane& pane) {
+                const app::Tab* tab = pane.ActiveTab();
+                if (!tab) return;
+                // The fs layer's \\?\ paths mean nothing to the shell.
+                std::wstring folder = path::StripExtendedPathPrefix(tab->current_path);
+                if (app::IsShellWindowPath(folder)) wanted.push_back({PaneKey(pane), std::move(folder), w.hwnd});
+            });
         });
     }
     if (wanted == s.shell_windows_published) {
@@ -110,7 +129,10 @@ void SyncShellWindows(AppState& s) {
                            wanted.size(), wanted.empty() ? L"" : wanted.front().path.c_str());
     if (!s.shell_windows) {
         if (wanted.empty()) return;
-        s.shell_windows = std::make_unique<app::ShellWindowRegistry>(s.hwnd, WM_SHELL_SELECT);
+        // The host window receives select requests so they survive any one UI
+        // window closing; each pane registers under its own window.
+        const HWND target = s.core.host.Hwnd() ? s.core.host.Hwnd() : s.hwnd;
+        s.shell_windows = std::make_unique<app::ShellWindowRegistry>(target, WM_SHELL_SELECT);
     }
     s.shell_windows->Publish(wanted);
     s.shell_windows_published = std::move(wanted);
@@ -119,13 +141,21 @@ void SyncShellWindows(AppState& s) {
 void StopShellWindows(AppState& s) {
     if (s.explorer_takeover) s.explorer_takeover->Stop();
     s.explorer_takeover.reset();
-    // Stop synchronizes with posting; release requests which the destroyed
-    // target window will no longer dispatch.
-    MSG pending{};
-    while (PeekMessageW(&pending, s.hwnd, WM_EXPLORER_TAKEOVER, WM_EXPLORER_TAKEOVER, PM_REMOVE)) {
-        std::unique_ptr<app::ExplorerTakeoverRequest> request(
-            reinterpret_cast<app::ExplorerTakeoverRequest*>(pending.lParam));
-        if (request && request->handoff) request->handoff->Cancel();
+    // Stop synchronizes with posting; release requests which no remaining
+    // window will dispatch. Takeover and select requests travel through the
+    // host, so both its queue and the UI window's are drained.
+    const HWND host = s.core.host.Hwnd();
+    for (HWND target : {s.hwnd, host}) {
+        if (!target) continue;
+        MSG pending{};
+        while (PeekMessageW(&pending, target, WM_EXPLORER_TAKEOVER, WM_EXPLORER_TAKEOVER, PM_REMOVE)) {
+            std::unique_ptr<app::ExplorerTakeoverRequest> request(
+                reinterpret_cast<app::ExplorerTakeoverRequest*>(pending.lParam));
+            if (request && request->handoff) request->handoff->Cancel();
+        }
+        while (PeekMessageW(&pending, target, WM_SHELL_SELECT, WM_SHELL_SELECT, PM_REMOVE)) {
+            delete reinterpret_cast<app::ShellSelectRequest*>(pending.lParam);
+        }
     }
     if (s.shell_windows) s.shell_windows->Stop();
     s.shell_windows.reset();
@@ -235,7 +265,27 @@ void CompleteExplorerNavigation(app::Tab& tab, uint64_t generation, bool success
     // Empty Explorer selections must remain empty, instead of the normal
     // first-row selection used when a folder loads.
     if (lease->names.empty()) { tab.ClearSelection(); selected.clear(); }
-    lease->Complete(tab.current_path, generation, true, std::move(selected), GetTickCount64());
+    // Ready only once the first frame of this page is presented, so a source
+    // window is never closed for a page the user cannot see.
+    lease->RecordListing(tab.current_path, generation, true, std::move(selected));
+}
+
+void CompleteExplorerPresentation(AppState& s) {
+    for (auto& layout : s.window_tabs.items) {
+        if (!layout) continue;
+        for (auto& pane : layout->panes) {
+            app::Tab* tab = pane ? pane->ActiveTab() : nullptr;
+            if (!tab || !tab->explorer_handoff) continue;
+            auto& lease = *tab->explorer_handoff;
+            if (!lease.listing_complete) continue;
+            if (tab->current_path != lease.path) {
+                tab->explorer_handoff.reset();
+                continue;
+            }
+            lease.Present(GetTickCount64());
+            if (!lease.handoff) tab->explorer_handoff.reset();
+        }
+    }
 }
 
 } // namespace luling

@@ -911,6 +911,9 @@ add_executable(luling_app_controllers_test
     src/app/shell_verbs.cpp
     src/bench/localization_test.rc
     src/app/settings_controller.cpp
+    src/app/dialog_auto_apply.cpp
+    src/app/dialog_auto_mode.cpp
+    src/dialog_bridge/registration.cpp
     src/app/pack_installer.cpp
     src/app/update_installer.cpp
     src/app/update_transport.cpp
@@ -1622,6 +1625,16 @@ add_executable(luling_shell_window_registry_retry_test src/bench/shell_window_re
     src/app/shell_window_registry.cpp)
 target_compile_definitions(luling_shell_window_registry_retry_test PRIVATE LULING_SHELL_WINDOW_REGISTRY_TEST=1)
 target_link_libraries(luling_shell_window_registry_retry_test PRIVATE ole32 oleaut32 shell32 shlwapi propsys uuid user32)
+
+# Live Explorer takeover smoke test: veil, observation and handoff of a real
+# explorer.exe /select window (no user files; the window is closed again).
+add_executable(luling_explorer_takeover_test
+    src/bench/explorer_takeover_test_main.cpp
+    src/app/explorer_window_takeover.cpp
+    src/app/explorer_window_veil.cpp
+    src/app/shell_window_plan.cpp
+    src/app/shell_window_registry.cpp)
+target_link_libraries(luling_explorer_takeover_test PRIVATE ole32 oleaut32 shell32 shlwapi propsys uuid user32)
 target_link_libraries(luling_shell_tag_registry_test PRIVATE advapi32 shell32 shlwapi)
 add_executable(luling_shell_tag_actions_test src/bench/shell_tag_actions_test.cpp
     src/app/places.cpp src/app/tag_ads_sync.cpp src/fs/fs_enum.cpp src/ui/view_layout.cpp)

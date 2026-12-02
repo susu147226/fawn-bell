@@ -10,7 +10,7 @@
 
 namespace luling::app {
 
-enum class HandoffState { Pending, Ready, Cancelled, Expired, Closed };
+enum class HandoffState { Pending, Ready, Cancelled, Expired, Closed, Closing };
 
 // Shared across the UI and the Explorer STA; it never owns COM interfaces.
 struct ExplorerHandoff {
@@ -34,10 +34,23 @@ struct ExplorerHandoff {
         while ((current == HandoffState::Pending || current == HandoffState::Ready) &&
                !state.compare_exchange_weak(current, reason)) {}
     }
+    // Ready -> Closing: the source close is committed; cancellation can no
+    // longer revoke it, only the observed outcome can settle it.
     bool ClaimClose(uint64_t now) {
         if (now >= deadline_tick) { Cancel(HandoffState::Expired); return false; }
         auto expected = HandoffState::Ready;
+        return state.compare_exchange_strong(expected, HandoffState::Closing);
+    }
+    // Quit accepting the command does not prove the original window closed.
+    bool ConfirmClose(bool source_gone) {
+        if (!source_gone) return false;
+        auto expected = HandoffState::Closing;
         return state.compare_exchange_strong(expected, HandoffState::Closed);
+    }
+    bool FailClose(HandoffState reason = HandoffState::Cancelled) {
+        if (reason != HandoffState::Cancelled && reason != HandoffState::Expired) return false;
+        auto expected = HandoffState::Closing;
+        return state.compare_exchange_strong(expected, reason);
     }
 };
 
@@ -48,8 +61,12 @@ struct ExplorerNavigationLease {
     std::wstring path;
     uint64_t generation = 0;
     std::vector<std::wstring> names;
-    bool Complete(std::wstring_view current_path, uint64_t current_generation, bool success,
-                  std::vector<std::wstring> selected, uint64_t now) {
+    bool listing_complete = false;
+    // The enumerated folder and selection matched. Kept Pending until the
+    // first frame of that page is presented, so a source is never closed for
+    // a page the user cannot see.
+    bool RecordListing(std::wstring_view current_path, uint64_t current_generation, bool success,
+                       std::vector<std::wstring> selected) {
         if (!handoff || generation != current_generation) return false;
         auto expected = names;
         std::sort(expected.begin(), expected.end());
@@ -58,9 +75,18 @@ struct ExplorerNavigationLease {
             handoff->Cancel();
             return false;
         }
-        return handoff->Ready(now);
+        listing_complete = true;
+        return true;
+    }
+    // Called once the frame with this page has been presented. Ready lets the
+    // Explorer STA close the source; the handoff is then released here.
+    bool Present(uint64_t now) {
+        if (!handoff || !listing_complete) return false;
+        if (!handoff->Ready(now)) return false;
+        handoff.reset();
+        return true;
     }
     ~ExplorerNavigationLease() { if (handoff) handoff->Cancel(); }
 };
 
-} // namespace luling::app
+}  // namespace luling::app

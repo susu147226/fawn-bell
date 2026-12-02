@@ -474,12 +474,15 @@ bool TestShellWindowPlan() {
         file && top && share && trailing && roots);
 
     using S = ExplorerTakeoverStep;
-    auto step = [](unsigned age, bool ready, bool supported, size_t selected) {
+    auto step = [](unsigned age, bool ready, bool supported, size_t selected,
+                   unsigned stable = 1000, bool read = true) {
         ExplorerWindowProbe probe;
         probe.age_ms = age;
         probe.view_ready = ready;
         probe.supported = supported;
         probe.selected = selected;
+        probe.selection_read = read;
+        probe.stable_age_ms = stable;
         return DecideExplorerTakeover(probe);
     };
     passed &= Report("explorer takeover: waits for the view, then gives up on it",
@@ -487,9 +490,42 @@ bool TestShellWindowPlan() {
         step(kExplorerViewTimeoutMs, false, false, 0) == S::Leave);
     passed &= Report("explorer takeover: virtual locations are left to File Explorer",
         step(50, true, false, 0) == S::Leave && step(50, true, false, 2) == S::Leave);
-    passed &= Report("explorer takeover: a selection is taken at once, a plain folder after the grace",
-        step(50, true, true, 1) == S::Take && step(50, true, true, 0) == S::Wait &&
-        step(kExplorerSelectionGraceMs, true, true, 0) == S::Take);
+    passed &= Report("explorer takeover: an unreadable selection is never admitted",
+        step(50, true, true, 1, 1000, false) == S::Wait);
+    passed &= Report("explorer takeover: a selection is taken once stable, a plain folder after the grace",
+        step(50, true, true, 1) == S::Take &&
+        step(50, true, true, 1, kExplorerSelectionGraceMs - 1) == S::Wait &&
+        step(50, true, true, 0, 0) == S::Wait &&
+        step(kExplorerLateSelectionMs, true, true, 0, kExplorerLateSelectionMs) == S::Take);
+
+    ExplorerSelectionStability stability;
+    const std::wstring stable_folder = L"C:\\work";
+    const unsigned first = stability.Observe(10, true, stable_folder, {L"b.txt", L"a.txt"});
+    const unsigned reordered = stability.Observe(60, true, stable_folder, {L"a.txt", L"b.txt"});
+    const unsigned changed = stability.Observe(80, true, stable_folder, {L"a.txt"});
+    const unsigned unreadable = stability.Observe(90, false, stable_folder, {L"a.txt"});
+    const unsigned resumed = stability.Observe(120, true, stable_folder, {L"a.txt"});
+    passed &= Report("explorer takeover: stability ignores order, resets on change and unreadable polls",
+        first == 0 && reordered == 50 && changed == 0 && unreadable == 0 && resumed == 0);
+
+    using C = SourceCloseStep;
+    auto close = [](bool identity, bool single, bool changed_sel, bool sent, unsigned view_age) {
+        SourceCloseProbe probe;
+        probe.identity_kept = identity;
+        probe.single_tab = single;
+        probe.selection_changed = changed_sel;
+        probe.sent_selection = sent;
+        probe.view_age_ms = view_age;
+        return DecideSourceClose(probe);
+    };
+    passed &= Report("explorer close: a changed source or a tabbed one is never closed",
+        close(false, true, false, false, 5000) == C::Abort &&
+        close(true, false, false, false, 5000) == C::Abort);
+    passed &= Report("explorer close: late selections are waited for; changes keep the source",
+        close(true, true, false, false, kExplorerLateSelectionMs - 1) == C::Wait &&
+        close(true, true, false, false, kExplorerLateSelectionMs) == C::Close &&
+        close(true, true, true, false, kExplorerProgrammaticSelectionMs - 1) == C::SelectAndKeep &&
+        close(true, true, true, true, kExplorerProgrammaticSelectionMs) == C::Abort);
     passed &= Report("explorer takeover: setting has a label and description",
         !luling::l10n::Get(luling::l10n::StringId::SettingsExplorerWindows).empty() &&
         !luling::l10n::Get(luling::l10n::StringId::SettingsExplorerWindowsDesc).empty());
