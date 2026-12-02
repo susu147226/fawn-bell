@@ -505,6 +505,30 @@ if(NOT LULING_WITH_SELFTEST)
     list(FILTER LULING_APP_SOURCES EXCLUDE REGEX "index_(engine|engine_pinyin|visibility|mft|paths|delta|folder_sizes)\\.cpp$")
 endif()
 list(APPEND LULING_APP_SOURCES src/index/network_agent_client.cpp)
+
+# libwebp: animated WebP wallpapers need the decoder + demuxer (the Windows
+# codecs decode only the first frame). Tools and muxer stay out of the build.
+set(WEBP_BUILD_ANIM_UTILS OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_CWEBP OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_DWEBP OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_GIF2WEBP OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_IMG2WEBP OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_VWEBP OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_WEBPINFO OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_LIBWEBPMUX OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_WEBPMUX OFF CACHE BOOL "" FORCE)
+set(WEBP_BUILD_EXTRAS OFF CACHE BOOL "" FORCE)
+set(_luling_skip_install ${CMAKE_SKIP_INSTALL_RULES})
+set(CMAKE_SKIP_INSTALL_RULES TRUE)
+add_subdirectory(third_party/libwebp EXCLUDE_FROM_ALL)
+set(CMAKE_SKIP_INSTALL_RULES ${_luling_skip_install})
+get_property(_webp_targets DIRECTORY third_party/libwebp PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_webp_target ${_webp_targets})
+    # Third-party C sources: warnings are not ours to fix, and /WX must not
+    # turn the library's conversion notes into build failures.
+    target_compile_options(${_webp_target} PRIVATE /W0 /WX-)
+endforeach()
+
 if(LULING_APP_SOURCES)
     add_executable(luling WIN32 ${LULING_APP_SOURCES})
     target_sources(luling PRIVATE src/dialog_bridge/registration.cpp)
@@ -548,7 +572,7 @@ if(LULING_APP_SOURCES)
 # luling.map resolves --hang-watch stack RVAs (Release builds carry no PDB).
 target_link_options(luling PRIVATE /MAP)
     target_link_libraries(luling PRIVATE
-        d3d11 d2d1 dwrite dxgi dcomp dwmapi shcore ole32 shell32 uuid comctl32 advapi32 shlwapi version windowscodecs gdi32 netapi32 mpr bcrypt luling_crash_reporter)
+        d3d11 d2d1 dwrite dxgi dcomp dwmapi shcore ole32 shell32 uuid comctl32 advapi32 shlwapi version windowscodecs gdi32 netapi32 mpr bcrypt luling_crash_reporter webp webpdemux)
     target_link_libraries(luling PRIVATE propsys oleaut32)  # shell_window_registry.cpp
     target_link_libraries(luling PRIVATE winhttp crypt32 secur32 ws2_32)  # ai_web_search.cpp
     target_link_libraries(luling PRIVATE credui)  # network_credentials.cpp: the share sign-in dialog

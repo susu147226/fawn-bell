@@ -6,6 +6,7 @@
 //                -> Blend(COLOR, flood x tintOpacity)
 // Tint recipes match WinUI MicaController / DesktopAcrylicController.
 #include "window_material.h"
+#include "ffmpeg_playback.h"
 #include "../common/windows_compat.h"
 
 #include <d2d1_1.h>
@@ -13,11 +14,14 @@
 #include <d2d1effects_2.h>
 #include <d3d11.h>
 #include <dxgi.h>
+#include <webp/demux.h>
+#include <webp/decode.h>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cwctype>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -228,27 +232,24 @@ struct DecodedPixels {
     HRESULT result = E_FAIL;
 };
 
-DecodedPixels DecodeImageFile(const std::wstring& path) {
+struct DecodedFrame {
+    DecodedPixels pixels;
+    uint32_t delay_ms = 100;
+};
+
+DecodedPixels DecodeFrameAt(IWICImagingFactory* wic, IWICBitmapDecoder* decoder, UINT index) {
     DecodedPixels decoded;
-    ComPtr<IWICImagingFactory> wic;
-    ComPtr<IWICBitmapDecoder> decoder;
     ComPtr<IWICBitmapFrameDecode> frame;
     ComPtr<IWICBitmapScaler> scaler;
     ComPtr<IWICColorTransform> color;
     ComPtr<IWICFormatConverter> converter;
-    HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                  IID_PPV_ARGS(&wic));
-    if (SUCCEEDED(hr)) {
-        hr = wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
-                                            WICDecodeMetadataCacheOnDemand, &decoder);
-    }
-    if (SUCCEEDED(hr)) hr = decoder->GetFrame(0, &frame);
+    HRESULT hr = decoder ? decoder->GetFrame(index, &frame) : E_FAIL;
     if (FAILED(hr)) {
         decoded.result = hr;
         return decoded;
     }
 
-    IWICBitmapSource* pixels = ToDisplayPixels(wic.get(), frame.get(), color, converter);
+    IWICBitmapSource* pixels = ToDisplayPixels(wic, frame.get(), color, converter);
     if (!pixels) {
         decoded.result = WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
         return decoded;
@@ -308,6 +309,156 @@ DecodedPixels DecodeImageFile(const std::wstring& path) {
     return decoded;
 }
 
+std::vector<uint8_t> ReadFileBytes(const std::wstring& path) {
+    std::vector<uint8_t> bytes;
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return bytes;
+    LARGE_INTEGER size{};
+    if (GetFileSizeEx(file, &size) && size.QuadPart > 0 && size.QuadPart < (64ll << 20)) {
+        bytes.resize(static_cast<size_t>(size.QuadPart));
+        size_t done = 0;
+        while (done < bytes.size()) {
+            DWORD read = 0;
+            const DWORD chunk =
+                static_cast<DWORD>((std::min<size_t>)(bytes.size() - done, 1u << 20));
+            if (!ReadFile(file, bytes.data() + done, chunk, &read, nullptr) || !read) {
+                bytes.clear();
+                break;
+            }
+            done += read;
+        }
+    }
+    CloseHandle(file);
+    return bytes;
+}
+
+// Animated WebP through libwebp: WIC exposes only the first frame. Empty when
+// the file is a still WebP, so the ordinary WIC path decodes it.
+std::vector<DecodedFrame> DecodeWebPAnimation(const std::wstring& path) {
+    std::vector<DecodedFrame> frames;
+    std::vector<uint8_t> bytes = ReadFileBytes(path);
+    if (bytes.empty()) return frames;
+    WebPData data{bytes.data(), bytes.size()};
+    WebPAnimDecoderOptions options{};
+    if (!WebPAnimDecoderOptionsInit(&options)) return frames;
+    options.color_mode = MODE_BGRA;
+    options.use_threads = 1;
+    WebPAnimDecoder* decoder = WebPAnimDecoderNew(&data, &options);
+    if (!decoder) return frames;
+    WebPAnimInfo info{};
+    if (!WebPAnimDecoderGetInfo(decoder, &info) || info.frame_count <= 1 ||
+        info.canvas_width == 0 || info.canvas_height == 0) {
+        WebPAnimDecoderDelete(decoder);
+        return frames;
+    }
+    constexpr UINT kMaxFrames = 240;
+    constexpr uint64_t kMaxTotalBytes = 256ull << 20;
+    const size_t stride = static_cast<size_t>(info.canvas_width) * 4u;
+    const size_t frame_bytes = stride * info.canvas_height;
+    uint64_t total = 0;
+    int last_timestamp = 0;
+    while (frames.size() < kMaxFrames && WebPAnimDecoderHasMoreFrames(decoder)) {
+        uint8_t* buffer = nullptr;
+        int timestamp = 0;
+        if (!WebPAnimDecoderGetNext(decoder, &buffer, &timestamp) || !buffer) break;
+        if (!frames.empty() && total + frame_bytes > kMaxTotalBytes) break;
+        DecodedFrame frame;
+        frame.pixels.width = info.canvas_width;
+        frame.pixels.height = info.canvas_height;
+        frame.pixels.stride = static_cast<UINT>(stride);
+        frame.pixels.result = S_OK;
+        frame.pixels.pixels.assign(buffer, buffer + frame_bytes);
+        // The demuxer emits straight BGRA; the bitmap wants premultiplied.
+        uint8_t* pixels = frame.pixels.pixels.data();
+        for (size_t i = 0; i < frame_bytes; i += 4) {
+            const uint32_t alpha = pixels[i + 3];
+            if (alpha == 255) continue;
+            pixels[i + 0] = static_cast<uint8_t>((pixels[i + 0] * alpha + 127) / 255);
+            pixels[i + 1] = static_cast<uint8_t>((pixels[i + 1] * alpha + 127) / 255);
+            pixels[i + 2] = static_cast<uint8_t>((pixels[i + 2] * alpha + 127) / 255);
+        }
+        frame.delay_ms = std::clamp(timestamp - last_timestamp, 10, 1000);
+        last_timestamp = timestamp;
+        total += frame_bytes;
+        frames.push_back(std::move(frame));
+    }
+    WebPAnimDecoderDelete(decoder);
+    return frames;
+}
+
+// Every frame of an animated image (GIF, and APNG where WIC exposes the
+// frames). A still image returns one frame; a broken file returns one failed
+// frame. Animated wallpapers cap the total pixels kept in memory.
+std::vector<DecodedFrame> DecodeImageFrames(const std::wstring& path) {
+    // Animated WebP: libwebp sees every frame, the Windows codec only the first.
+    if (path.size() >= 5) {
+        std::wstring ext = path.substr(path.size() - 5);
+        for (wchar_t& c : ext) c = static_cast<wchar_t>(std::towlower(c));
+        if (ext == L".webp") {
+            std::vector<DecodedFrame> webp = DecodeWebPAnimation(path);
+            if (!webp.empty()) return webp;
+        }
+    }
+    std::vector<DecodedFrame> frames;
+    ComPtr<IWICImagingFactory> wic;
+    ComPtr<IWICBitmapDecoder> decoder;
+    HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                  IID_PPV_ARGS(&wic));
+    if (SUCCEEDED(hr)) {
+        hr = wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                            WICDecodeMetadataCacheOnDemand, &decoder);
+    }
+    if (FAILED(hr)) {
+        DecodedFrame failed;
+        failed.pixels.result = hr;
+        frames.push_back(std::move(failed));
+        return frames;
+    }
+    UINT count = 1;
+    if (FAILED(decoder->GetFrameCount(&count)) || count == 0) count = 1;
+    constexpr UINT kMaxFrames = 240;
+    constexpr uint64_t kMaxTotalBytes = 256ull << 20;
+    uint64_t total = 0;
+    for (UINT i = 0; i < count; ++i) {
+        if (i >= kMaxFrames) break;
+        DecodedFrame frame;
+        frame.pixels = DecodeFrameAt(wic.get(), decoder.get(), i);
+        if (FAILED(frame.pixels.result)) {
+            if (frames.empty()) frames.push_back(std::move(frame));
+            break;
+        }
+        if (!frames.empty() && total + frame.pixels.pixels.size() > kMaxTotalBytes) break;
+        // GIF frame delay: 10 ms units; 0 (and 1) mean 100 ms in browsers.
+        ComPtr<IWICBitmapFrameDecode> source_frame;
+        if (SUCCEEDED(decoder->GetFrame(i, &source_frame))) {
+            ComPtr<IWICMetadataQueryReader> reader;
+            if (SUCCEEDED(source_frame->GetMetadataQueryReader(&reader))) {
+                PROPVARIANT value{};
+                if (SUCCEEDED(reader->GetMetadataByName(L"/grctlext/Delay", &value)) &&
+                    value.vt == VT_UI2) {
+                    frame.delay_ms = value.uiVal > 1 ? value.uiVal * 10u : 100u;
+                }
+                PropVariantClear(&value);
+            }
+        }
+        frame.delay_ms = std::clamp(frame.delay_ms, 10u, 1000u);
+        total += frame.pixels.pixels.size();
+        frames.push_back(std::move(frame));
+    }
+    return frames;
+}
+
+DecodedPixels DecodeImageFile(const std::wstring& path) {
+    std::vector<DecodedFrame> frames = DecodeImageFrames(path);
+    if (frames.empty()) {
+        DecodedPixels empty;
+        empty.result = E_FAIL;
+        return empty;
+    }
+    return std::move(frames.front().pixels);
+}
+
 } // namespace
 
 struct WindowMaterial::DecodeWorker {
@@ -320,6 +471,7 @@ struct WindowMaterial::DecodeWorker {
         std::wstring path;
         uint64_t generation = 0;
         DecodedPixels decoded;
+        std::vector<DecodedFrame> frames;
     };
 
     ~DecodeWorker() {
@@ -805,6 +957,12 @@ void WindowMaterial::TakeDecodeResult() {
     }
 
     ResetGpuResources();
+    animated_ = false;
+    animation_path_.clear();
+    animation_frames_.clear();
+    animation_delays_ms_.clear();
+    animation_index_ = 0;
+    animation_next_ = 0;
     if (FAILED(completed->decoded.result)) {
         source_pixels_.clear();
         source_pixels_path_.clear();
@@ -812,6 +970,37 @@ void WindowMaterial::TakeDecodeResult() {
         source_height_ = 0;
         source_stride_ = 0;
         source_failed_ = completed->path;
+        return;
+    }
+    if (completed->frames.size() > 1) {
+        animation_path_ = completed->path;
+        animation_frames_.reserve(completed->frames.size());
+        animation_delays_ms_.reserve(completed->frames.size());
+        WallpaperFrame first;
+        first.pixels = std::move(completed->decoded.pixels);
+        first.width = completed->decoded.width;
+        first.height = completed->decoded.height;
+        first.stride = completed->decoded.stride;
+        animation_frames_.push_back(std::move(first));
+        animation_delays_ms_.push_back(completed->frames.front().delay_ms);
+        for (size_t i = 1; i < completed->frames.size(); ++i) {
+            DecodedFrame& frame = completed->frames[i];
+            WallpaperFrame next;
+            next.pixels = std::move(frame.pixels.pixels);
+            next.width = frame.pixels.width;
+            next.height = frame.pixels.height;
+            next.stride = frame.pixels.stride;
+            animation_frames_.push_back(std::move(next));
+            animation_delays_ms_.push_back(frame.delay_ms);
+        }
+        animated_ = true;
+        animation_next_ = GetTickCount64() + animation_delays_ms_.front();
+        source_pixels_.clear();
+        source_pixels_path_ = completed->path;
+        source_width_ = 0;
+        source_height_ = 0;
+        source_stride_ = 0;
+        source_failed_.clear();
         return;
     }
     source_pixels_ = std::move(completed->decoded.pixels);
@@ -848,7 +1037,10 @@ DWORD WINAPI WindowMaterial::DecodeWorkerMain(void* parameter) {
         const DWORD delay = self->test_delay_ms.load(std::memory_order_relaxed);
         if (delay > 0) Sleep(delay);
         DecodedPixels decoded;
-        if (SUCCEEDED(com_result)) decoded = DecodeImageFile(request.path);
+        std::vector<DecodedFrame> frames;
+        if (SUCCEEDED(com_result)) frames = DecodeImageFrames(request.path);
+        if (!frames.empty()) decoded = std::move(frames.front().pixels);
+        else if (SUCCEEDED(com_result)) decoded.result = E_FAIL;
         else decoded.result = com_result;
 
         HWND notify = nullptr;
@@ -856,7 +1048,7 @@ DWORD WINAPI WindowMaterial::DecodeWorkerMain(void* parameter) {
             std::lock_guard<std::mutex> lock(self->mutex);
             if (!self->stop && self->request.generation == request.generation) {
                 self->completed = DecodeWorker::Result{
-                    request.path, request.generation, std::move(decoded)};
+                    request.path, request.generation, std::move(decoded), std::move(frames)};
                 notify = self->request.notify;
             }
         }
@@ -898,6 +1090,58 @@ ID2D1Bitmap* WindowMaterial::SourceBitmap(const std::wstring& path) {
     if (!dc || path.empty()) {
         ResetGpuResources();
         return nullptr;
+    }
+    if (video_frame_) {
+        const FfmpegFrame& frame = *video_frame_;
+        const UINT stride = frame.width * 4;
+        if (!video_bitmap_.get() || video_dc_ != dc) {
+            D2D1_BITMAP_PROPERTIES1 props{};
+            props.pixelFormat = {DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED};
+            props.dpiX = 96.0f;
+            props.dpiY = 96.0f;
+            ComPtr<ID2D1Bitmap1> uploaded;
+            if (FAILED(dc->CreateBitmap(D2D1::SizeU(frame.width, frame.height),
+                                        frame.pixels.data(), stride, props, &uploaded)))
+                return nullptr;
+            video_bitmap_ = std::move(uploaded);
+            video_dc_ = dc;
+            video_dirty_ = false;
+        } else if (video_dirty_) {
+            if (FAILED(video_bitmap_->CopyFromMemory(nullptr, frame.pixels.data(), stride)))
+                return nullptr;
+            video_dirty_ = false;
+        }
+        return video_bitmap_.get();
+    }
+    if (animated_ && animation_path_ == path && !animation_frames_.empty()) {
+        const ULONGLONG now = GetTickCount64();
+        size_t guard = 0;
+        while (now >= animation_next_ && guard++ < animation_frames_.size()) {
+            animation_index_ = (animation_index_ + 1) % animation_frames_.size();
+            animation_next_ += animation_delays_ms_[animation_index_];
+        }
+        WallpaperFrame& frame = animation_frames_[animation_index_];
+        if (!frame.bitmap.get() || frame.dc != dc) {
+            D2D1_BITMAP_PROPERTIES1 props{};
+            props.pixelFormat = {DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED};
+            props.dpiX = 96.0f;
+            props.dpiY = 96.0f;
+            ComPtr<ID2D1Bitmap1> uploaded;
+            if (FAILED(dc->CreateBitmap(D2D1::SizeU(frame.width, frame.height), frame.pixels.data(),
+                                        frame.stride, props, &uploaded)))
+                return nullptr;
+            frame.bitmap = std::move(uploaded);
+            frame.dc = dc;
+        }
+        return frame.bitmap.get();
+    }
+    if (animated_ && animation_path_ != path) {
+        animated_ = false;
+        animation_path_.clear();
+        animation_frames_.clear();
+        animation_delays_ms_.clear();
+        animation_index_ = 0;
+        animation_next_ = 0;
     }
     if (source_.get() && source_dc_ == dc && source_path_ == path)
         return source_.get();
@@ -960,6 +1204,27 @@ bool WindowMaterial::DecodeFailedForTesting(const std::wstring& path) {
 }
 #endif
 
+bool WindowMaterial::PumpWallpaperAnimation() {
+    if (!animated_ || animation_frames_.empty()) return false;
+    const ULONGLONG now = GetTickCount64();
+    if (now < animation_repaint_) return false;
+    animation_repaint_ = now + 30;
+    return true;
+}
+
+void WindowMaterial::SetVideoFrame(std::shared_ptr<const FfmpegFrame> frame) {
+    if (!frame || frame->width == 0 || frame->height == 0 || frame->pixels.empty()) return;
+    video_frame_ = std::move(frame);
+    video_dirty_ = true;
+}
+
+void WindowMaterial::ClearVideoFrame() {
+    video_frame_.reset();
+    video_bitmap_.reset();
+    video_dc_ = nullptr;
+    video_dirty_ = true;
+}
+
 bool WindowMaterial::DrawSourceCover(ID2D1DeviceContext* dc, const D2D1_RECT_F& dest,
                                      const std::wstring& path, float blur_px) {
     if (blur_px > 0.5f) {
@@ -995,7 +1260,10 @@ ID2D1Bitmap* WindowMaterial::EnsureBlurred(ID2D1DeviceContext* dc, const D2D1_RE
     const int sw = (std::max)(2, static_cast<int>(dw * scale + 0.5f));
     const int sh = (std::max)(2, static_cast<int>(dh * scale + 0.5f));
 
-    if (blurred_.get() && blurred_dc_ == dc && blurred_path_ == path &&
+    // An animated or video wallpaper bakes every frame: the cached blur would
+    // otherwise freeze on the first frame.
+    const bool animated = (animated_ && animation_path_ == path) || video_frame_ != nullptr;
+    if (!animated && blurred_.get() && blurred_dc_ == dc && blurred_path_ == path &&
         std::abs(blurred_px_ - blur_px) < 0.5f) {
         // Same resize tolerance as EnsureSampled: skip rebakes on every WM_SIZE tick.
         if (std::abs(blurred_w_ - sw) <= (std::max)(16, sw / 8) &&
@@ -1072,7 +1340,8 @@ ID2D1Bitmap* WindowMaterial::EnsureSampled(ID2D1DeviceContext* dc, const D2D1_RE
     const int sw = (std::max)(2, static_cast<int>(dw * scale + 0.5f));
     const int sh = (std::max)(2, static_cast<int>(dh * scale + 0.5f));
 
-    if (sampled_.get() && sampled_dc_ == dc && sampled_path_ == path &&
+    const bool animated = (animated_ && animation_path_ == path) || video_frame_ != nullptr;
+    if (!animated && sampled_.get() && sampled_dc_ == dc && sampled_path_ == path &&
         sampled_effect_ == effect && sampled_dark_ == dark) {
         // Interactive resize can deliver a WM_SIZE for every pixel. Reusing
         // a nearby sample avoids rebuilding the full blur graph on each tick;

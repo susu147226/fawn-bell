@@ -50,6 +50,7 @@
 #include "details_meta.h"
 #include "context_menu_prefs.h"
 #include "app_prefs.h"
+#include "background_video.h"
 #include "picker_host_mode.h"
 #include "picker_client_mode.h"
 #include "dialog_auto_mode.h"
@@ -1761,6 +1762,23 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             if (TickSidebarRefresh(*s, now)) dirty = true;
             TickSessionAutosave(*s, hwnd, now);
             if (s->renderer.TickDetailsPreview(now)) dirty = true;
+            if (s->renderer.PumpWallpaperAnimation()) {
+                // A GIF/APNG wallpaper keeps the UI timer fast and repaints the
+                // window at the animation's own pace.
+                g_uiTimerPacer.NoteActivity(now);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            {
+                RECT client{};
+                GetClientRect(hwnd, &client);
+                const SIZE client_size{client.right - client.left, client.bottom - client.top};
+                app::SyncBackgroundVideo(hwnd, s->appPrefs.background_image, client_size);
+                if (auto frame = app::TickBackgroundVideo(hwnd)) {
+                    s->renderer.SetVideoFrame(std::move(frame));
+                    g_uiTimerPacer.NoteActivity(now);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+            }
             if (s->renderer.TickMotion(now)) {
                 // Paced by the frame pump when it runs; the timer only
                 // re-arms it so the two never both render the same motion.
@@ -2838,6 +2856,7 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             RecordP1StartupRollback(*s);
 #endif
             s->framePump.Stop();
+            app::StopBackgroundVideo(hwnd);
             // Shell registrations and the takeover are process-level: the
             // remaining windows keep using them until the last one goes.
             if (last_window) StopShellWindows(*s);

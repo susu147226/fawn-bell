@@ -1828,6 +1828,13 @@ public:
 
     void Render(const WindowViewModel& vm, const D2D1_RECT_F& rect, const Theme& theme);
     void InvalidateWallpaper() { material_.Invalidate(); }
+    // An animated wallpaper (GIF/APNG) is due a repaint.
+    bool PumpWallpaperAnimation() { return material_.PumpWallpaperAnimation(); }
+    // Video wallpaper: hand the newest decoded frame to the material.
+    void SetVideoFrame(std::shared_ptr<const FfmpegFrame> frame) {
+        material_.SetVideoFrame(std::move(frame));
+    }
+    void ClearVideoFrame() { material_.ClearVideoFrame(); }
 
     HitTestResult HitTest(const WindowViewModel& vm, const D2D1_RECT_F& rect,
                           float x, float y) const;
