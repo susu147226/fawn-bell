@@ -3,6 +3,7 @@
 #include "ai_tools_extra.h"
 #include "ai_tools_memory.h"
 #include "ai_tools_read.h"
+#include "ai_tools_task.h"
 
 #include "../fs/fs_enum.h"
 
@@ -406,6 +407,59 @@ const json::Value& BuildTools() {
                 std::move(fields), std::move(req)));
         }
         {
+            json::Value task_props = json::Value::Object();
+            task_props.set("label", StringField(L"The files in a few words, e.g. 今年的发票."));
+            task_props.set("noun", StringField(L"What the files are in one word, e.g. 发票."));
+            json::Value find = json::Value::Object();
+            find.set("type", "object");
+            json::Value findProps = json::Value::Object();
+            findProps.set("folder", StringField(L"Folder to search in: absolute, a drive or a known folder name."));
+            findProps.set("name", StringField(L"Every word the name must contain, separated by spaces."));
+            json::Value type = json::Value::Object();
+            type.set("type", "string");
+            json::Value types = json::Value::Array();
+            for (const char* one : {"document", "image", "video", "audio", "archive", "code"}) types.push(one);
+            type.set("enum", std::move(types));
+            findProps.set("type", std::move(type));
+            json::Value exts = json::Value::Object();
+            exts.set("type", "array");
+            exts.set("description", "Extensions such as .pdf.");
+            json::Value str = json::Value::Object();
+            str.set("type", "string");
+            exts.set("items", std::move(str));
+            findProps.set("extensions", std::move(exts));
+            findProps.set("modified_after", StringField(L"YYYY-MM-DD, inclusive."));
+            findProps.set("modified_before", StringField(L"YYYY-MM-DD, inclusive."));
+            findProps.set("larger_than", StringField(L"e.g. 10MB."));
+            findProps.set("smaller_than", StringField(L"e.g. 500MB."));
+            find.set("properties", std::move(findProps));
+            task_props.set("find", std::move(find));
+            task_props.set("dest", StringField(L"Destination folder: absolute, a known folder, or Documents\\发票. "
+                                          "Created if missing."));
+            json::Value groupBy = json::Value::Object();
+            groupBy.set("type", "string");
+            json::Value groups = json::Value::Array();
+            for (const char* one : {"none", "month", "year", "type"}) groups.push(one);
+            groupBy.set("enum", std::move(groups));
+            groupBy.set("description", "Subfolders inside dest by modified month (2026-01), year (2026) or kind.");
+            task_props.set("group_by", std::move(groupBy));
+            json::Value move = json::Value::Object();
+            move.set("type", "boolean");
+            move.set("description", "false: leave the files where they are and only make the zip (default true).");
+            task_props.set("move", std::move(move));
+            task_props.set("zip", StringField(L"A zip file name to make in dest, e.g. 发票-2026.zip; omit for none."));
+            json::Value req = json::Value::Array();
+            req.push("dest");
+            list.push(ToolDef(
+                "run_task",
+                "Finds files under a folder and files them into a destination in one go: moves them "
+                "(optionally into subfolders by modified month, year or kind) and optionally packs them "
+                "into a zip there. Luling shows the plan and asks once; the moves are one undo step. "
+                "Nothing is overwritten (a clashing name gets a suffix). Use it instead of find plus "
+                "move_files when files should be found and filed or zipped.",
+                std::move(task_props), std::move(req)));
+        }
+        {
             json::Value revealProps = json::Value::Object();
             revealProps.set("path", StringField(L"Absolute path to show. A folder opens itself; a file opens the folder that contains it."));
             json::Value req = json::Value::Array();
@@ -540,6 +594,7 @@ std::wstring ToolTitle(const std::string& name) {
     if (name == "manage_workflows") return L"管理工作流";
     if (name == "web_search") return L"网络搜索";
     if (name == "fetch_url") return L"读取网页";
+    if (name == "run_task") return L"整理任务";
     return L"执行工具";
 }
 
@@ -560,6 +615,7 @@ ToolOutcome RunToolOnWorker(AppState& s, const std::string& name, const json::Va
         name == "fetch_url")
         return RunExtraTool(name, args, cancelled);
     if (name == "manage_memory" || name == "manage_workflows") return RunMemoryTool(name, args);
+    if (name == "run_task") return RunTaskTool(s, args, cancelled);
     if (name != "list_folder") {
         out.code = "unknown_tool";
         out.message = "This version does not have that tool.";

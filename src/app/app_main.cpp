@@ -145,6 +145,7 @@
 #include "window_factory.h"
 #include "window_identity_ui.h"
 #include "reopen_closed.h"
+#include "ai_voice_ui.h"
 #include "window_switcher_ui.h"
 #include "window_overview_ui.h"
 #include "window_merge.h"
@@ -1689,6 +1690,10 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     }
 
     case WM_TIMER: {
+        if (s && wParam == kTimerVoice) {
+            app::ai::AiVoiceRunDue(*s);
+            return 0;
+        }
         if (s && wParam == kTimerUncProbeRetry) {
             KillTimer(hwnd, kTimerUncProbeRetry);
             PumpUncProbe(*s);

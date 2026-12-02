@@ -81,6 +81,8 @@
 namespace luling {
 
 constexpr UINT kTimerUi = 1;
+// 语音输入: microphone levels and the recognition queue while listening.
+constexpr UINT kTimerVoice = 2;
 
 enum class OmnibarMode { Path, Mixed, Command, Project };
 

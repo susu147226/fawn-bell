@@ -11,6 +11,7 @@
 #include "ai_model_list.h"
 #include "ai_model_stream.h"
 #include "ai_settings.h"
+#include "ai_voice_ui.h"
 #include "app_commands.h"
 #include "app_internal.h"
 #include "app_runtime.h"
@@ -320,6 +321,7 @@ void OpenPanel(AppState& s, bool animate) {
 
 void ClosePanel(AppState& s, bool animate) {
     AiAssistantState& a = s.aiAssistant;
+    app::ai::AiVoiceDestroy(s);  // closing the panel stops the microphone
     a.open = false;
     app::ai::SaveConversation(s);
     CloseMenu(s, false);
@@ -361,6 +363,10 @@ void ClearChat(AppState& s) {
 void Activate(AppState& s, const AiPanelHit& hit) {
     AiAssistantState& a = s.aiAssistant;
     if (AiPeekActivate(s, hit.part)) return;
+    if (app::ai::AiVoiceActivate(s, hit)) {
+        Redraw(s);
+        return;
+    }
     if (bool close_menu = false; AiConnActivate(s, hit, close_menu)) {
         if (close_menu) {
             CloseMenu(s, false);
@@ -711,17 +717,22 @@ void FillAiAssistantVm(AppState& s, ui::WindowViewModel& vm) {
     p.connection_text = p.connected ? (L"已连接 " + AiAgentHost()) : std::wstring(L"未连接 · 需要 API 密钥");
     p.manage_text = L"管理连接";
     AiConnFill(s, p);
+    app::ai::AiVoiceFill(s, p.voice);
 }
 
 void AiAssistantLayout(AppState& s) {
     AiConnLayout(s);
+    app::ai::AiVoiceLayout(s);
     EnsureEdit(s);
     EnsureFont(s);
     LayoutEdit(s);
     // The panel's springs and the peek bubble's fade advance on frames; the
     // app only paints on demand, so ask for them while something moves.
     if (!s.hwnd) return;
-    if (s.renderer.AiPanel().Animating()) SetTimer(s.hwnd, kFrameTimer, 16, FrameTick);
+    // Animating() covers springs and fades; WantsDecorFrame() covers the
+    // decoration-rate ones (voice menu/card pop, the listening waveform).
+    if (s.renderer.AiPanel().Animating() || s.renderer.AiPanel().WantsDecorFrame())
+        SetTimer(s.hwnd, kFrameTimer, 16, FrameTick);
     else KillTimer(s.hwnd, kFrameTimer);
 }
 
@@ -868,6 +879,7 @@ void AiAssistantDestroy(AppState& s) {
     AiPeekDestroy(s);
     if (s.hwnd) KillTimer(s.hwnd, kFrameTimer);
     AiConnDestroy(s);
+    app::ai::AiVoiceDestroy(s);
     if (a.edit) {
         RemoveWindowSubclass(a.edit, ComposerProc, kComposerSubclass);
         DestroyWindow(a.edit);

@@ -968,6 +968,16 @@ ToolOutcome RunToolAction(AppState& s, const std::string& name, const json::Valu
 
 } // namespace app::ai
 
+bool AiToolConfirm(AppState& s, std::wstring title, std::wstring message,
+                   std::wstring confirm_text, std::vector<std::wstring> items,
+                   int tone, bool danger) {
+    app::ai::BrokerUiCall ask = ConfirmCard(std::move(title), std::move(message),
+                                            std::move(confirm_text), tone, L"\xE8DE",
+                                            std::move(items), {}, false, false);
+    ask.danger = danger;
+    return Ask(&s, std::move(ask));
+}
+
 LRESULT AiBrokerHandleUiCall(AppState& s, app::ai::BrokerUiCall* call) {
     if (!call) return 0;
     // 多窗口: the broker's calls act on the window the user is in, not on
