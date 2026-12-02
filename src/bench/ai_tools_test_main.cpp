@@ -1,6 +1,9 @@
-// ai_tools_test_main.cpp - find_files, search_content and read_file against a
-// throwaway tree under %TEMP% (no window, no user files touched).
+// ai_tools_test_main.cpp - the assistant's read-only, compare, duplicate,
+// archive and web-parse tools against a throwaway tree under %TEMP% (no
+// window, no user files touched, no network).
+#include "../app/ai_tools_extra.h"
 #include "../app/ai_tools_read.h"
+#include "../app/ai_web_search.h"
 #include "../common/json_value.h"
 
 #include <windows.h>
@@ -46,6 +49,69 @@ size_t Count(const luling::app::ai::ToolOutcome& out, const char* key) {
     return 0;
 }
 
+luling::app::ai::ToolOutcome RunExtra(const char* tool, luling::json::Value args) {
+    return luling::app::ai::RunExtraTool(tool, args, g_cancelled);
+}
+
+void Put16(std::string& s, uint32_t v) {
+    s.push_back(static_cast<char>(v & 0xFF));
+    s.push_back(static_cast<char>((v >> 8) & 0xFF));
+}
+void Put32(std::string& s, uint32_t v) {
+    for (int i = 0; i < 4; ++i) s.push_back(static_cast<char>((v >> (8 * i)) & 0xFF));
+}
+
+// A minimal store-method zip with one file, "x.txt" holding "hi".
+void WriteStoreZip(const std::filesystem::path& path) {
+    const std::string name = "x.txt";
+    const std::string data = "hi";
+    std::string zip;
+    Put32(zip, 0x04034b50);
+    Put16(zip, 20);
+    Put16(zip, 0x0800);
+    Put16(zip, 0);
+    Put16(zip, 0);
+    Put16(zip, 0);
+    Put32(zip, 0);
+    Put32(zip, static_cast<uint32_t>(data.size()));
+    Put32(zip, static_cast<uint32_t>(data.size()));
+    Put16(zip, static_cast<uint32_t>(name.size()));
+    Put16(zip, 0);
+    zip += name;
+    zip += data;
+    std::string cd;
+    Put32(cd, 0x02014b50);
+    Put16(cd, 20);
+    Put16(cd, 20);
+    Put16(cd, 0x0800);
+    Put16(cd, 0);
+    Put16(cd, 0);
+    Put16(cd, 0);
+    Put32(cd, 0);
+    Put32(cd, static_cast<uint32_t>(data.size()));
+    Put32(cd, static_cast<uint32_t>(data.size()));
+    Put16(cd, static_cast<uint32_t>(name.size()));
+    Put16(cd, 0);
+    Put16(cd, 0);
+    Put16(cd, 0);
+    Put16(cd, 0);
+    Put32(cd, 0);
+    Put32(cd, 0);
+    cd += name;
+    const uint32_t cd_size = static_cast<uint32_t>(cd.size());
+    const uint32_t cd_offset = static_cast<uint32_t>(zip.size());
+    zip += cd;
+    Put32(zip, 0x06054b50);
+    Put16(zip, 0);
+    Put16(zip, 0);
+    Put16(zip, 1);
+    Put16(zip, 1);
+    Put32(zip, cd_size);
+    Put32(zip, cd_offset);
+    Put16(zip, 0);
+    std::ofstream(path, std::ios::binary) << zip;
+}
+
 }  // namespace
 
 int main() {
@@ -66,7 +132,12 @@ int main() {
         std::ofstream(root / L"c.bin", std::ios::binary) << std::string("\x00\x01\x02", 3);
         std::ofstream(root / L"sub" / L"d.txt", std::ios::binary) << "first line\nthe needle line\n";
         std::ofstream(root / L"$Recycle.Bin" / L"hidden.txt", std::ios::binary) << "needle here\n";
+        std::ofstream(root / L"copy.txt", std::ios::binary) << "Hello World\nsecond line\n" << std::string(1200, 'x');
+        std::filesystem::create_directories(root / L"right", ec);
+        std::ofstream(root / L"right" / L"a.txt", std::ios::binary) << "Hello World\nsecond line\n" << std::string(1200, 'x');
+        std::ofstream(root / L"right" / L"only_right.txt", std::ios::binary) << "only right\n";
     }
+    WriteStoreZip(root / L"test.zip");
 
     printf("fixture ready\n");
     // find_files: flat, recursive (skipping the recycle bin), contains, case.
@@ -76,21 +147,21 @@ int main() {
         args.set("pattern", "*.txt");
         args.set("recursive", false);
         const auto out = Run("find_files", args);
-        Check(out.ok && Count(out, "items") == 2, "find_files flat *.txt finds a.txt and b.txt");
+        Check(out.ok && Count(out, "items") == 3, "find_files flat *.txt finds a.txt, b.txt and copy.txt");
     }
     {
         auto args = Args();
         args.set("folder", root_utf8);
         args.set("pattern", "*.txt");
         const auto out = Run("find_files", args);
-        Check(out.ok && Count(out, "items") == 3, "find_files recursive skips $Recycle.Bin");
+        Check(out.ok && Count(out, "items") == 6, "find_files recursive skips $Recycle.Bin");
     }
     {
         auto args = Args();
         args.set("folder", root_utf8);
         args.set("pattern", ".txt");
         const auto out = Run("find_files", args);
-        Check(out.ok && Count(out, "items") == 3, "find_files without wildcards is a contains match");
+        Check(out.ok && Count(out, "items") == 6, "find_files without wildcards is a contains match");
     }
     {
         auto args = Args();
@@ -135,7 +206,7 @@ int main() {
         args.set("folder", root_utf8);
         args.set("query", "HELLO");
         const auto out = Run("search_content", args);
-        Check(out.ok && Count(out, "items") == 2, "search_content is case-insensitive");
+        Check(out.ok && Count(out, "items") == 4, "search_content is case-insensitive");
     }
     {
         auto args = Args();
@@ -184,6 +255,106 @@ int main() {
         Check(!out.ok && out.code == "not_found", "read_file reports a missing file");
     }
 
+    // get_properties: size and folder counts.
+    {
+        auto args = Args();
+        luling::json::Value paths = luling::json::Value::Array();
+        paths.push(Utf8(root / L"a.txt"));
+        paths.push(Utf8(root / L"sub"));
+        args.set("paths", std::move(paths));
+        const auto out = RunExtra("get_properties", args);
+        bool a_ok = false, sub_ok = false;
+        if (out.ok && Count(out, "items") == 2) {
+            const auto* items = out.data.find("items");
+            const auto& first = items->at(0);
+            const auto& second = items->at(1);
+            a_ok = first.find("size") &&
+                   static_cast<int64_t>(first.find("size")->as_number()) == 1224 &&
+                   first.get_string("type") == "file";
+            sub_ok = second.get_string("type") == "folder" && second.find("files") &&
+                     static_cast<int64_t>(second.find("files")->as_number()) == 1;
+        }
+        Check(out.ok && a_ok && sub_ok, "get_properties reports size and folder counts");
+    }
+
+    // compare_folders: one right-only file, one identical.
+    {
+        auto args = Args();
+        args.set("left", root_utf8);
+        args.set("right", Utf8(root / L"right"));
+        const auto out = RunExtra("compare_folders", args);
+        bool only_right_ok = false, identical_ok = false;
+        if (out.ok) {
+            const auto* only_right = out.data.find("only_right");
+            only_right_ok = only_right && only_right->size() == 1 &&
+                            only_right->at(0).as_string() == "only_right.txt";
+            const auto* identical = out.data.find("identical");
+            identical_ok = identical && static_cast<int64_t>(identical->as_number()) == 1;
+        }
+        Check(out.ok && only_right_ok && identical_ok,
+              "compare_folders lists the right-only file and one identical");
+    }
+
+    // find_duplicates: a.txt and copy.txt are one group.
+    {
+        auto args = Args();
+        luling::json::Value folders = luling::json::Value::Array();
+        folders.push(root_utf8);
+        args.set("folders", std::move(folders));
+        const auto out = RunExtra("find_duplicates", args);
+        bool ok = false;
+        if (out.ok) {
+            const auto* extra = out.data.find("extra_copies");
+            const auto* groups = out.data.find("groups");
+            ok = extra && static_cast<int64_t>(extra->as_number()) == 2 && groups && groups->size() == 1 &&
+                 groups->at(0).find("files")->size() == 3;
+        }
+        Check(out.ok && ok, "find_duplicates groups the three identical copies");
+    }
+
+    // inspect_archive: the written zip lists x.txt with its size.
+    {
+        auto args = Args();
+        args.set("path", Utf8(root / L"test.zip"));
+        const auto out = RunExtra("inspect_archive", args);
+        bool ok = false;
+        if (out.ok && Count(out, "items") == 1) {
+            const auto& item = out.data.find("items")->at(0);
+            ok = item.get_string("path") == "x.txt" &&
+                 static_cast<int64_t>(item.find("size")->as_number()) == 2;
+        }
+        Check(out.ok && ok, "inspect_archive lists the zip entry");
+    }
+
+    // disk_usage: a real drive reports its capacity.
+    {
+        auto args = Args();
+        args.set("drive", "C");
+        const auto out = RunExtra("disk_usage", args);
+        const auto* total = out.data.find("total_bytes");
+        Check(out.ok && total && total->as_number() > 0, "disk_usage reports the drive size");
+    }
+
+    // Web helpers: SSRF guard and DuckDuckGo HTML parsing (no network).
+    {
+        const bool private_ip = !luling::app::ai::ValidatePublicHttpUrl("http://127.0.0.1/x");
+        const bool localhost = !luling::app::ai::ValidatePublicHttpUrl("http://localhost/x");
+        const bool not_http = !luling::app::ai::ValidatePublicHttpUrl("ftp://example.com");
+        const bool public_ok = luling::app::ai::ValidatePublicHttpUrl("https://example.com/page");
+        Check(private_ip && localhost && not_http && public_ok,
+              "web URLs: private and non-http blocked, public https allowed");
+    }
+    {
+        const char html[] =
+            "<a class=\"result__a\" href=\"https://example.com/page\">Example &amp; Page</a>"
+            "<a class=\"result__snippet\" href=\"https://example.com/page\">A <b>snippet</b>.</a>";
+        const auto results = luling::app::ai::ParseDuckDuckGoHtml(html, 5);
+        Check(results.size() == 1 && results[0].title == "Example & Page" &&
+                  results[0].url == "https://example.com/page",
+              "DDG HTML parsing extracts the title and URL");
+    }
+
+    printf("extra done\n");
     std::filesystem::remove_all(root, ec);
 
     printf("\n%d passed, %d failed\n", passed, failures);

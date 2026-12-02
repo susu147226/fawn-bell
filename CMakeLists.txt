@@ -260,13 +260,15 @@ target_link_libraries(luling_duplicate_scan_test PRIVATE ole32)
 add_executable(luling_drag_drop_test src/bench/drag_drop_test_main.cpp src/fs/fs_enum.cpp)
 target_link_libraries(luling_drag_drop_test PRIVATE ole32 shell32 uuid user32 netapi32 mpr luling_localization)
 
-# AI 助手的只读文件工具 (find_files / search_content / read_file).
+# AI 助手的只读文件与扩展工具 (find_files / read_file / 比较 / 重复 / 压缩包 …).
 add_executable(luling_ai_tools_test
     src/bench/ai_tools_test_main.cpp
     src/app/ai_tools_read.cpp
+    src/app/ai_tools_extra.cpp
+    src/app/ai_web_search.cpp
     src/fs/fs_enum.cpp
     src/common/json_value.cpp)
-target_link_libraries(luling_ai_tools_test PRIVATE ole32 shell32 uuid user32 netapi32 mpr luling_localization)
+target_link_libraries(luling_ai_tools_test PRIVATE ole32 shell32 uuid user32 netapi32 mpr winhttp ws2_32 luling_localization)
 
 add_executable(luling_drop_staging_test src/bench/drop_staging_test.cpp src/app/drop_staging.cpp)
 add_executable(luling_drop_staging_failure_test src/bench/drop_staging_failure_test.cpp)
@@ -547,7 +549,7 @@ target_link_options(luling PRIVATE /MAP)
     target_link_libraries(luling PRIVATE
         d3d11 d2d1 dwrite dxgi dcomp dwmapi shcore ole32 shell32 uuid comctl32 advapi32 shlwapi version windowscodecs gdi32 netapi32 mpr bcrypt luling_crash_reporter)
     target_link_libraries(luling PRIVATE propsys oleaut32)  # shell_window_registry.cpp
-    target_link_libraries(luling PRIVATE winhttp crypt32 secur32)
+    target_link_libraries(luling PRIVATE winhttp crypt32 secur32 ws2_32)  # ai_web_search.cpp
     target_link_libraries(luling PRIVATE credui)  # network_credentials.cpp: the share sign-in dialog
     target_link_libraries(luling PRIVATE luling_localization luling_text)
     luling_enable_lumatext(luling)

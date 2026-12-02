@@ -782,6 +782,33 @@ void StartNextTool(AppState& s) {
             leaf = leaf.substr(cut + 1);
         arg = std::move(leaf);
     }
+    if (call.name == "find_duplicates") {
+        // Without folders the open folder is the one meant.
+        if (!args.find("folders")) {
+            if (app::Tab* tab = ActiveTab(s); tab && !tab->current_path.empty()) {
+                json::Value folders = json::Value::Array();
+                folders.push(json::Utf8(tab->current_path));
+                args.set("folders", std::move(folders));
+            }
+        }
+        arg = args.get_string("prefer") == "newest" ? L"保留最新" : L"保留最早";
+    }
+    if (call.name == "web_search") arg = json::Wide(args.get_string("query"));
+    if (call.name == "fetch_url") arg = json::Wide(args.get_string("url"));
+    if (call.name == "manage_memory" || call.name == "manage_workflows")
+        arg = json::Wide(args.get_string("action"));
+    if (call.name == "disk_usage") {
+        std::string drive = args.get_string("drive");
+        arg = drive.empty() ? L"C:" : json::Wide(drive) + L":";
+    }
+    if (call.name == "compare_folders") {
+        const std::wstring left = json::Wide(args.get_string("left"));
+        const std::wstring right = json::Wide(args.get_string("right"));
+        const size_t slash = right.find_last_of(L"\\/");
+        arg = (left.empty() ? L"?" : app::TabTitle(left)) + L" ↔ " +
+              (right.empty() ? L"?" : app::TabTitle(right));
+        (void)slash;
+    }
     AddStep(s, a, call.name == "list_folder" ? ui::AiIcon::Rows : ui::AiIcon::Search, title, arg,
             Text(L"正在读取…"));
     SetChip(s, ui::StatusAiState::Busy, L"读取中");
