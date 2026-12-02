@@ -492,11 +492,13 @@ bool TestShellWindowPlan() {
         step(50, true, false, 0) == S::Leave && step(50, true, false, 2) == S::Leave);
     passed &= Report("explorer takeover: an unreadable selection is never admitted",
         step(50, true, true, 1, 1000, false) == S::Wait);
-    passed &= Report("explorer takeover: a selection is taken once stable, a plain folder after the grace",
+    passed &= Report("explorer takeover: a selection is taken once stable, a plain folder after the wait",
         step(50, true, true, 1) == S::Take &&
         step(50, true, true, 1, kExplorerSelectionGraceMs - 1) == S::Wait &&
         step(50, true, true, 0, 0) == S::Wait &&
-        step(kExplorerLateSelectionMs, true, true, 0, kExplorerLateSelectionMs) == S::Take);
+        step(kExplorerEmptySelectionWaitMs - 1, true, true, 0,
+             kExplorerEmptySelectionWaitMs - 1) == S::Wait &&
+        step(kExplorerEmptySelectionWaitMs, true, true, 0, kExplorerEmptySelectionWaitMs) == S::Take);
 
     ExplorerSelectionStability stability;
     const std::wstring stable_folder = L"C:\\work";

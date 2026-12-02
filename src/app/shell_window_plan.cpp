@@ -95,7 +95,7 @@ ExplorerTakeoverStep DecideExplorerTakeover(const ExplorerWindowProbe& probe) {
     if (!probe.view_ready) return ExplorerTakeoverStep::Wait;
     if (!probe.supported) return ExplorerTakeoverStep::Leave;
     if (!probe.selection_read) return ExplorerTakeoverStep::Wait;
-    const unsigned required = probe.selected ? kExplorerSelectionGraceMs : kExplorerLateSelectionMs;
+    const unsigned required = probe.selected ? kExplorerSelectionGraceMs : kExplorerEmptySelectionWaitMs;
     return probe.stable_age_ms >= required ? ExplorerTakeoverStep::Take : ExplorerTakeoverStep::Wait;
 }
 

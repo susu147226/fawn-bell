@@ -79,9 +79,11 @@ enum class ExplorerTakeoverStep { Wait, Take, Leave };
 
 constexpr unsigned kExplorerViewTimeoutMs = 4000;     // admission observation bound
 // Nonempty selections must remain unchanged across a short observation
-// window; empty selections use one short grace window for late selection.
+// window; an empty selection waits longer, because the shell can send its
+// SelectItem after the window has already shown (a /select opened tab).
 constexpr unsigned kExplorerSelectionGraceMs = 100;
 constexpr unsigned kExplorerLateSelectionMs = 100;
+constexpr unsigned kExplorerEmptySelectionWaitMs = 300;
 // Changes within this interval may be a late programmatic selection; they
 // still require a new presentation acknowledgement before any source close.
 constexpr unsigned kExplorerProgrammaticSelectionMs = 1500;
