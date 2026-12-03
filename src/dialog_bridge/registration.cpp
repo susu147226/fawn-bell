@@ -12,15 +12,23 @@ namespace {
 constexpr wchar_t kConfigKey[] = L"Software\\Luling\\DialogAuto";
 constexpr wchar_t kOpenClsidKey[] =
     L"Software\\Classes\\CLSID\\{DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7}";
+constexpr wchar_t kSaveClsidKey[] =
+    L"Software\\Classes\\CLSID\\{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}";
 constexpr wchar_t kOwnerValue[] = L"LulingDialogAutoOwner";
 constexpr wchar_t kDllPathValue[] = L"DllPath";
 constexpr wchar_t kEnabledValue[] = L"Enabled";
 constexpr wchar_t kStageValue[] = L"Stage";
 
+constexpr const wchar_t* kClsidKeys[] = {kOpenClsidKey, kSaveClsidKey};
+
 struct Key {
     HKEY handle = nullptr;
     ~Key() {
         if (handle) RegCloseKey(handle);
+    }
+    void Reset() {
+        if (handle) RegCloseKey(handle);
+        handle = nullptr;
     }
 };
 
@@ -72,6 +80,13 @@ bool WriteDword(HKEY key, const wchar_t* name, DWORD value) {
                           sizeof(value)) == ERROR_SUCCESS;
 }
 
+std::wstring NativeComdlgPath() {
+    wchar_t directory[MAX_PATH]{};
+    const UINT length = GetSystemDirectoryW(directory, MAX_PATH);
+    if (!length || length >= MAX_PATH) return {};
+    return std::wstring(directory, length) + L"\\comdlg32.dll";
+}
+
 bool ValidDllPath(const std::wstring& path, std::wstring& full_path, std::wstring& error) {
     if (path.empty()) {
         error = L"empty path";
@@ -105,24 +120,95 @@ bool ValidDllPath(const std::wstring& path, std::wstring& full_path, std::wstrin
     return true;
 }
 
-void CleanupRegistration(const std::wstring& dll_path) {
-    {
-        Key clsid;
-        if (!OpenKey(HKEY_CURRENT_USER, kOpenClsidKey, KEY_ALL_ACCESS, clsid)) return;
-        std::wstring owner;
-        if (!ReadString(clsid.handle, kOwnerValue, owner) || owner != kOwner) return;
-        {
-            Key inproc;
-            std::wstring registered;
-            if (OpenKey(clsid.handle, L"InprocServer32", KEY_READ, inproc) &&
-                ReadString(inproc.handle, nullptr, registered) && !registered.empty() &&
-                _wcsicmp(registered.c_str(), dll_path.c_str()) != 0)
-                return;
-        }
-        RegDeleteKeyW(clsid.handle, L"InprocServer32");
-        RegDeleteValueW(clsid.handle, kOwnerValue);
+// A user CLSID override that survives a failed delete must still activate the
+// native dialog. Writing comdlg32 first means the worst case is "no takeover",
+// never "file dialogs no longer open".
+bool WriteNativeRegistration(HKEY key) {
+    const std::wstring native = NativeComdlgPath();
+    if (native.empty()) return false;
+    if (!WriteString(key, kOwnerValue, kOwner)) return false;
+    Key inproc;
+    if (CreateKey(key, L"InprocServer32", KEY_READ | KEY_WRITE, inproc) != ERROR_SUCCESS)
+        return false;
+    return WriteString(inproc.handle, nullptr, native) &&
+           WriteString(inproc.handle, L"ThreadingModel", L"Apartment");
+}
+
+bool CleanupClsid(const wchar_t* key_path, std::wstring& error) {
+    Key clsid;
+    const LONG opened = RegOpenKeyExW(HKEY_CURRENT_USER, key_path, 0, KEY_ALL_ACCESS,
+                                      &clsid.handle);
+    if (opened == ERROR_FILE_NOT_FOUND || opened == ERROR_PATH_NOT_FOUND) return true;
+    if (opened != ERROR_SUCCESS) {
+        error = L"cannot open the dialog registration";
+        return false;
     }
-    RegDeleteKeyW(HKEY_CURRENT_USER, kOpenClsidKey);
+    std::wstring owner;
+    if (!ReadString(clsid.handle, kOwnerValue, owner) || owner != kOwner) {
+        // Never touch another product's per-user registration.
+        return true;
+    }
+    clsid.Reset();
+
+    RegDeleteTreeW(HKEY_CURRENT_USER, key_path);
+    const LONG deleted = RegDeleteKeyW(HKEY_CURRENT_USER, key_path);
+    if (deleted == ERROR_SUCCESS || deleted == ERROR_FILE_NOT_FOUND ||
+        deleted == ERROR_PATH_NOT_FOUND)
+        return true;
+
+    // The delete was blocked (a loaded DLL or an ACL). Leave a native
+    // registration behind so open/save dialogs keep working without takeover.
+    Key remaining;
+    if (CreateKey(HKEY_CURRENT_USER, key_path, KEY_READ | KEY_WRITE, remaining) == ERROR_SUCCESS &&
+        WriteNativeRegistration(remaining.handle))
+        return true;
+    error = L"cannot restore the system dialog registration";
+    return false;
+}
+
+bool EnableClsid(const wchar_t* key_path, const std::wstring& dll_path,
+                 std::wstring& error) {
+    Key clsid;
+    DWORD disposition = 0;
+    const LONG created = CreateKey(HKEY_CURRENT_USER, key_path, KEY_READ | KEY_WRITE, clsid,
+                                   &disposition);
+    if (created != ERROR_SUCCESS) {
+        error = L"cannot write the dialog registration";
+        return false;
+    }
+    if (disposition == REG_OPENED_EXISTING_KEY) {
+        std::wstring owner;
+        if (ReadString(clsid.handle, kOwnerValue, owner)) {
+            if (owner != kOwner) {
+                error = L"another product owns the dialog registration";
+                return false;
+            }
+        } else {
+            // A partially cleaned key with no server is ours to reclaim;
+            // anything with an InprocServer32 is someone else's.
+            Key server;
+            if (OpenKey(clsid.handle, L"InprocServer32", KEY_READ, server)) {
+                error = L"another product owns the dialog registration";
+                return false;
+            }
+        }
+    }
+    if (!WriteString(clsid.handle, kOwnerValue, kOwner)) {
+        error = L"cannot claim the dialog registration";
+        return false;
+    }
+    Key inproc;
+    if (CreateKey(clsid.handle, L"InprocServer32", KEY_READ | KEY_WRITE, inproc) !=
+        ERROR_SUCCESS) {
+        error = L"cannot write the dialog server";
+        return false;
+    }
+    if (!WriteString(inproc.handle, nullptr, dll_path) ||
+        !WriteString(inproc.handle, L"ThreadingModel", L"Apartment")) {
+        error = L"cannot write the dialog server";
+        return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -137,39 +223,43 @@ State Inspect() {
     ReadString(config.handle, kDllPathValue, state.dll_path);
     if (!enabled) return state;
 
-    Key clsid;
-    if (!OpenKey(HKEY_CURRENT_USER, kOpenClsidKey, KEY_READ, clsid)) {
-        state.status = Status::PathMismatch;
-        state.detail = L"registration missing";
-        return state;
-    }
-    std::wstring owner;
-    if (!ReadString(clsid.handle, kOwnerValue, owner) || owner != kOwner) {
-        state.status = Status::Conflict;
-        state.detail = L"foreign registration";
-        return state;
-    }
-    Key inproc;
-    std::wstring registered;
-    std::wstring threading;
-    if (!OpenKey(clsid.handle, L"InprocServer32", KEY_READ, inproc) ||
-        !ReadString(inproc.handle, nullptr, registered) ||
-        !ReadString(inproc.handle, L"ThreadingModel", threading) ||
-        _wcsicmp(threading.c_str(), L"Apartment") != 0) {
-        state.status = Status::PathMismatch;
-        state.detail = L"registration shape";
-        return state;
-    }
-    if (_wcsicmp(registered.c_str(), state.dll_path.c_str()) != 0) {
-        state.status = Status::PathMismatch;
-        state.detail = L"registered path differs";
-        state.dll_path = registered;
-        return state;
-    }
-    const DWORD attributes = GetFileAttributesW(registered.c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
-        state.status = Status::MissingDll;
-        return state;
+    for (const wchar_t* key_path : kClsidKeys) {
+        Key clsid;
+        if (!OpenKey(HKEY_CURRENT_USER, key_path, KEY_READ, clsid)) {
+            state.status = Status::PathMismatch;
+            state.detail = key_path == kSaveClsidKey ? L"save registration missing"
+                                                     : L"open registration missing";
+            return state;
+        }
+        std::wstring owner;
+        if (!ReadString(clsid.handle, kOwnerValue, owner) || owner != kOwner) {
+            state.status = Status::Conflict;
+            state.detail = key_path == kSaveClsidKey ? L"foreign save registration"
+                                                     : L"foreign open registration";
+            return state;
+        }
+        Key inproc;
+        std::wstring registered;
+        std::wstring threading;
+        if (!OpenKey(clsid.handle, L"InprocServer32", KEY_READ, inproc) ||
+            !ReadString(inproc.handle, nullptr, registered) ||
+            !ReadString(inproc.handle, L"ThreadingModel", threading) ||
+            _wcsicmp(threading.c_str(), L"Apartment") != 0) {
+            state.status = Status::PathMismatch;
+            state.detail = L"registration shape";
+            return state;
+        }
+        if (_wcsicmp(registered.c_str(), state.dll_path.c_str()) != 0) {
+            state.status = Status::PathMismatch;
+            state.detail = L"registered path differs";
+            state.dll_path = registered;
+            return state;
+        }
+        const DWORD attributes = GetFileAttributesW(registered.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            state.status = Status::MissingDll;
+            return state;
+        }
     }
     state.status = Status::Enabled;
     return state;
@@ -188,11 +278,12 @@ bool Enable(const std::wstring& dll_path, std::wstring& error) {
     DWORD stage = 0;
     if (ReadDword(config.handle, kStageValue, stage) && stage) Disable(error);
 
-    Key probe;
-    if (OpenKey(HKEY_CURRENT_USER, kOpenClsidKey, KEY_READ, probe)) {
+    for (const wchar_t* key_path : kClsidKeys) {
+        Key probe;
+        if (!OpenKey(HKEY_CURRENT_USER, key_path, KEY_READ, probe)) continue;
         std::wstring owner;
         if (!ReadString(probe.handle, kOwnerValue, owner) || owner != kOwner) {
-            error = L"another product owns the open dialog registration";
+            error = L"another product owns the open or save dialog registration";
             return false;
         }
     }
@@ -213,20 +304,17 @@ bool Enable(const std::wstring& dll_path, std::wstring& error) {
     }
     RegFlushKey(config.handle);
 
-    Key clsid;
-    DWORD disposition = 0;
-    bool ok = CreateKey(HKEY_CURRENT_USER, kOpenClsidKey, KEY_READ | KEY_WRITE, clsid,
-                        &disposition) == ERROR_SUCCESS &&
-              disposition == REG_CREATED_NEW_KEY;
-    if (ok) ok = WriteString(clsid.handle, kOwnerValue, kOwner);
-    Key inproc;
-    if (ok) ok = CreateKey(clsid.handle, L"InprocServer32", KEY_READ | KEY_WRITE, inproc) == ERROR_SUCCESS;
-    if (ok) ok = WriteString(inproc.handle, nullptr, full);
-    if (ok) ok = WriteString(inproc.handle, L"ThreadingModel", L"Apartment");
-
+    bool ok = true;
+    for (const wchar_t* key_path : kClsidKeys) {
+        if (!ok) break;
+        ok = EnableClsid(key_path, full, error);
+    }
     if (!ok) {
-        clsid.handle = (clsid.handle && RegCloseKey(clsid.handle), clsid.handle);
-        CleanupRegistration(full);
+        WriteDword(config.handle, kEnabledValue, 0);
+        for (const wchar_t* key_path : kClsidKeys) {
+            std::wstring ignored;
+            CleanupClsid(key_path, ignored);
+        }
         WriteDword(config.handle, kStageValue, 0);
         error = L"registration failed";
         return false;
@@ -242,27 +330,21 @@ bool Enable(const std::wstring& dll_path, std::wstring& error) {
 
 bool Disable(std::wstring& error) {
     Key config;
-    std::wstring registered;
-    if (OpenKey(HKEY_CURRENT_USER, kConfigKey, KEY_ALL_ACCESS, config)) {
-        ReadString(config.handle, kDllPathValue, registered);
+    if (OpenKey(HKEY_CURRENT_USER, kConfigKey, KEY_ALL_ACCESS, config))
         WriteDword(config.handle, kEnabledValue, 0);
-        RegFlushKey(config.handle);
-    }
-    if (registered.empty()) {
-        State state = Inspect();
-        registered = state.dll_path;
-    }
-    CleanupRegistration(registered);
-    Key probe;
-    if (OpenKey(HKEY_CURRENT_USER, kOpenClsidKey, KEY_READ, probe)) {
-        error = L"registration still present";
-        return false;
+    bool ok = true;
+    for (const wchar_t* key_path : kClsidKeys) {
+        std::wstring failure;
+        if (!CleanupClsid(key_path, failure)) {
+            ok = false;
+            if (error.empty()) error = failure;
+        }
     }
     if (config.handle) {
         WriteDword(config.handle, kStageValue, 0);
         RegFlushKey(config.handle);
     }
-    return true;
+    return ok;
 }
 
 bool IsEnabledForPath(const std::wstring& module_path) {

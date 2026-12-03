@@ -1156,6 +1156,8 @@ void SettingsController::DialogAutoAction(int index) {
     if (!prefs_) return;
     if (index == 0) prefs_->dialog_takeover = !prefs_->dialog_takeover;
     else if (index == 2) prefs_->dialog_takeover = false;
+    // index 1 is "apply again": keep the saved choice and repair the
+    // registration (rebind after a version change, or clean a stale key).
     dialog_auto_error_.clear();
     std::wstring error;
     if (!ApplyDialogTakeover(prefs_->dialog_takeover, error) && !error.empty())

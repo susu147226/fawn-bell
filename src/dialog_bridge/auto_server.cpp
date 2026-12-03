@@ -41,7 +41,8 @@ std::wstring ModulePath() {
 
 class Factory final : public IClassFactory {
 public:
-    explicit Factory(ComPtr<IClassFactory> native) : native_(std::move(native)) {}
+    Factory(ComPtr<IClassFactory> native, bool save)
+        : native_(std::move(native)), save_(save) {}
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** output) noexcept override {
         if (!output) return E_POINTER;
@@ -71,13 +72,14 @@ public:
         }
         if (FAILED(created) || outer || !*output) return created;
         if (iid != IID_IUnknown && iid != IID_IModalWindow && iid != IID_IFileDialog &&
-            iid != IID_IFileOpenDialog)
+            !(save_ ? iid == IID_IFileSaveDialog : iid == IID_IFileOpenDialog))
             return created;
         ComPtr<IUnknown> native_object;
         native_object.Attach(static_cast<IUnknown*>(*output));
         void* wrapped = nullptr;
         const HRESULT result =
-            luling::dialog_bridge::CreateDialogProxy(native_object.Get(), iid, &wrapped);
+            save_ ? luling::dialog_bridge::CreateSaveDialogProxy(native_object.Get(), iid, &wrapped)
+                  : luling::dialog_bridge::CreateDialogProxy(native_object.Get(), iid, &wrapped);
         if (SUCCEEDED(result) && wrapped) {
             *output = wrapped;
             return created;
@@ -93,6 +95,7 @@ private:
     ~Factory() = default;
     std::atomic<ULONG> references_{1};
     ComPtr<IClassFactory> native_;
+    bool save_ = false;
 };
 
 HRESULT NativeClassObject(REFCLSID clsid, REFIID iid, void** output) {
@@ -114,7 +117,8 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 extern "C" HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void** output) {
     if (!output) return E_POINTER;
     *output = nullptr;
-    if (clsid != CLSID_FileOpenDialog) return CLASS_E_CLASSNOTAVAILABLE;
+    const bool save = clsid == CLSID_FileSaveDialog;
+    if (!save && clsid != CLSID_FileOpenDialog) return CLASS_E_CLASSNOTAVAILABLE;
     if (!luling::dialog_auto::IsEnabledForPath(ModulePath()))
         return NativeClassObject(clsid, iid, output);
     if (iid != IID_IUnknown && iid != IID_IClassFactory)
@@ -125,7 +129,7 @@ extern "C" HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void** o
     if (FAILED(result) || !native) return result;
     ComPtr<IClassFactory> factory;
     factory.Attach(static_cast<IClassFactory*>(native));
-    auto* proxy = new (std::nothrow) Factory(std::move(factory));
+    auto* proxy = new (std::nothrow) Factory(std::move(factory), save);
     if (!proxy) return E_OUTOFMEMORY;
     const HRESULT queried = proxy->QueryInterface(iid, output);
     proxy->Release();
