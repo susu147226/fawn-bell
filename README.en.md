@@ -1,14 +1,14 @@
 # Luling (鹿铃)
 
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4)
-![Version](https://img.shields.io/badge/version-0.6.2-2ea44f)
+![Version](https://img.shields.io/badge/version-0.6.3-2ea44f)
 ![Source available](https://img.shields.io/badge/license-source--available-lightgrey)
 
 **A natively rendered file manager for Windows.**
 
 Multiple windows, whole-disk indexing, Space-bar previews, batch organization and an AI assistant — all in one C++ program, with no web runtime between you and your files.
 
-[Download 0.6.2](https://github.com/susu147226/fawn-bell/releases/latest) · [Release notes](docs/releases/0.6.2.md) · [简体中文](README.md) · [Report an issue](https://github.com/susu147226/fawn-bell/issues)
+[Download 0.6.3](https://github.com/susu147226/fawn-bell/releases/latest) · [Release notes](docs/releases/0.6.3.md) · [简体中文](README.md) · [Report an issue](https://github.com/susu147226/fawn-bell/issues)
 
 ![The Luling main window](docs/images/appearance.png)
 
@@ -99,9 +99,9 @@ Wallpapers accept GIF, WebP, APNG and videos, looping continuously. Text renderi
 
 | Edition | System | File |
 | --- | --- | --- |
-| Standard installer | Windows 10 / 11 x64 | `LulingSetup-0.6.2.exe` |
-| Installer with all packs | Windows 10 / 11 x64 | `LulingSetup-0.6.2-full.exe` |
-| Portable | Windows 10 / 11 x64 | `Luling-0.6.2-portable-win-x64.zip` |
+| Standard installer | Windows 10 / 11 x64 | `LulingSetup-0.6.3.exe` |
+| Installer with all packs | Windows 10 / 11 x64 | `LulingSetup-0.6.3-full.exe` |
+| Portable | Windows 10 / 11 x64 | `Luling-0.6.3-portable-win-x64.zip` |
 
 The installer can register the **LulingIndex** service for instant whole-disk search; the full edition includes picture, RAW, archive, video and transcoding support. The portable build unzips and runs, includes the same packs, keeps settings and caches in the user data directory, and needs the installer for the index service.
 

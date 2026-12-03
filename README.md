@@ -1,14 +1,14 @@
 # 鹿铃（Luling）
 
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4)
-![Version](https://img.shields.io/badge/version-0.6.2-2ea44f)
+![Version](https://img.shields.io/badge/version-0.6.3-2ea44f)
 ![Source available](https://img.shields.io/badge/license-source--available-lightgrey)
 
 **Windows 上原生绘制的文件管理器。**
 
 多窗口、全盘索引、空格预览、批量整理与 AI 助手都在一个 C++ 程序里完成；不依赖 Web 技术，启动、滚动和预览都保持轻快。
 
-[下载 0.6.2](https://github.com/susu147226/fawn-bell/releases/latest) · [更新日志](docs/releases/0.6.2.md) · [English](README.en.md) · [问题反馈](https://github.com/susu147226/fawn-bell/issues)
+[下载 0.6.3](https://github.com/susu147226/fawn-bell/releases/latest) · [更新日志](docs/releases/0.6.3.md) · [English](README.en.md) · [问题反馈](https://github.com/susu147226/fawn-bell/issues)
 
 ![鹿铃主界面](docs/images/appearance.png)
 
@@ -99,9 +99,9 @@
 
 | 版本 | 适用系统 | 文件 |
 | --- | --- | --- |
-| 标准安装版 | Windows 10 / 11 x64 | `LulingSetup-0.6.2.exe` |
-| 含增强包安装版 | Windows 10 / 11 x64 | `LulingSetup-0.6.2-full.exe` |
-| 免安装版 | Windows 10 / 11 x64 | `Luling-0.6.2-portable-win-x64.zip` |
+| 标准安装版 | Windows 10 / 11 x64 | `LulingSetup-0.6.3.exe` |
+| 含增强包安装版 | Windows 10 / 11 x64 | `LulingSetup-0.6.3-full.exe` |
+| 免安装版 | Windows 10 / 11 x64 | `Luling-0.6.3-portable-win-x64.zip` |
 
 安装版可以注册 **LulingIndex** 服务，用全盘索引实现即时搜索；含增强包版本自带图片、RAW、压缩包、视频和转码能力。免安装版解压即用，同样包含增强包，设置与缓存在用户应用数据目录，索引服务需要安装版。
 
