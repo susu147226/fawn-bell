@@ -2225,6 +2225,17 @@ struct SettingsLayout {
     float integration_text_right = 0.0f;
     D2D1_RECT_F dialog_auto_card{}, dialog_auto_row{}, dialog_auto_badge{}, dialog_auto_bar{},
         dialog_auto_retry{}, dialog_auto_restore{}, dialog_auto_hint{};
+    D2D1_RECT_F dialog_auto_compat_row{};
+    D2D1_RECT_F dialog_auto_record_row{}, dialog_auto_test_row{}, dialog_auto_report_row{};
+    D2D1_RECT_F dialog_auto_test_open{}, dialog_auto_test_save{};
+    D2D1_RECT_F dialog_auto_record_button{};
+    D2D1_RECT_F dialog_auto_apps_head{};
+    D2D1_RECT_F dialog_auto_refresh{};
+    D2D1_RECT_F dialog_auto_export{};
+    D2D1_RECT_F dialog_auto_apps_empty{};
+    D2D1_RECT_F dialog_auto_app_row[6]{};
+    D2D1_RECT_F dialog_auto_app_restore[6]{};
+    D2D1_RECT_F dialog_auto_note{};
     float dialog_auto_text_right = 0.0f;
     D2D1_RECT_F trigger_section{}, trigger_row{}, trigger_choice[2]{}, hover_delay_row{},
         hover_delay_choice[3]{}, hover_size_row{}, hover_size_choice[3]{};

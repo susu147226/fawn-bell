@@ -804,6 +804,26 @@ void FillPaneSlots(AppState& s, ui::WindowViewModel& vm) {
             vm.settings_dialog_auto_summary = s.settings.DialogAutoSummary();
             vm.settings_dialog_auto_can_retry = s.settings.DialogAutoCanRetry();
             vm.settings_dialog_auto_can_restore = s.settings.DialogAutoCanRestore();
+            const auto& dialog_usage = s.settings.DialogAutoUsage();
+            vm.settings_dialog_auto_compat = dialog_usage.compat;
+            vm.settings_dialog_auto_recording = dialog_usage.recording;
+            vm.settings_dialog_auto_note = s.settings.DialogAutoNote();
+            vm.settings_dialog_auto_apps.clear();
+            for (const auto& app : dialog_usage.apps) {
+                if (vm.settings_dialog_auto_apps.size() >= 6) break;
+                ui::SettingsDialogAppRow row;
+                row.name = app.exe;
+                row.blocked = app.blocked;
+                if (app.blocked)
+                    row.status = l10n::Get(l10n::StringId::DialogAutoAppBlocked);
+                else if (app.last_token == L"taken")
+                    row.status = l10n::Get(l10n::StringId::DialogAutoAppTaken);
+                else if (app.last_token == L"fallback")
+                    row.status = l10n::Get(l10n::StringId::DialogAutoAppFallback);
+                else
+                    row.status = l10n::Get(l10n::StringId::DialogAutoAppSystem);
+                vm.settings_dialog_auto_apps.push_back(std::move(row));
+            }
             vm.settings_shell_tags = s.appPrefs.shell_tag_menu;
             vm.settings_blank_click_action = s.appPrefs.blank_click_action;
             vm.settings_collision_policy = s.appPrefs.collision_policy;

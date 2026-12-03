@@ -1196,6 +1196,90 @@ void MainRenderer::DrawSettingsPages(const WindowViewModel& vm, const D2D1_RECT_
                 (std::max)(40 * scale_, r.right - 16 * scale_ - r.left - 78 * scale_),
                 theme.text_secondary);
         }
+        {
+            const auto r = lay.dialog_auto_compat_row;
+            fluent::ControlState state{};
+            state.checked = vm.settings_dialog_auto_compat;
+            state.hovered = IsHovered(vm, H::SettingsDialogAuto, 3);
+            if (state.hovered) hover_fill(r);
+            label(r, l10n::Get(I::DialogAutoCompat), l10n::Get(I::DialogAutoCompatDesc), L"\xE8B7");
+            painter_.DrawSwitch(D2D1::RectF(r.right - 60 * scale_, r.top + 16 * scale_,
+                                            r.right - 16 * scale_, r.top + 48 * scale_), L"", state);
+        }
+        auto action_label = [&](D2D1_RECT_F r, D2D1_RECT_F first, D2D1_RECT_F second,
+                                I title, I desc, const wchar_t* icon) {
+            const bool stacked = first.top > r.top + 40 * scale_;
+            float buttons_left = first.left;
+            if (second.right > second.left) buttons_left = (std::min)(buttons_left, second.left);
+            const float text_right = stacked ? r.right - 16 * scale_ : buttons_left - 12 * scale_;
+            const float desc_h = (r.bottom - r.top) / scale_ - 35.0f - 12.0f;
+            label(r, l10n::Get(title), l10n::Get(desc), icon, text_right,
+                  (std::max)(21.0f, desc_h));
+        };
+        {
+            const auto r = lay.dialog_auto_record_row;
+            action_label(r, lay.dialog_auto_record_button, D2D1_RECT_F{}, I::DialogAutoRecordTitle,
+                         I::DialogAutoRecordDesc, L"\xE7C8");
+            button(lay.dialog_auto_record_button,
+                   l10n::Get(vm.settings_dialog_auto_recording ? I::DialogAutoRecordStop
+                                                               : I::DialogAutoRecordStart),
+                   H::SettingsDialogAuto, 6);
+        }
+        {
+            const auto r = lay.dialog_auto_test_row;
+            action_label(r, lay.dialog_auto_test_open, lay.dialog_auto_test_save,
+                         I::DialogAutoTestTitle, I::DialogAutoTestDesc, L"\xE768");
+            button(lay.dialog_auto_test_open, l10n::Get(I::DialogAutoTestOpen),
+                   H::SettingsDialogAuto, 4);
+            button(lay.dialog_auto_test_save, l10n::Get(I::DialogAutoTestSave),
+                   H::SettingsDialogAuto, 5);
+        }
+        {
+            const auto r = lay.dialog_auto_apps_head;
+            action_label(r, lay.dialog_auto_refresh, D2D1_RECT_F{}, I::DialogAutoAppsTitle,
+                         I::DialogAutoAppsDesc, L"\xE9D9");
+            button(lay.dialog_auto_refresh, l10n::Get(I::DialogAutoRefresh),
+                   H::SettingsDialogAuto, 8);
+        }
+        if (lay.dialog_auto_apps_empty.bottom > lay.dialog_auto_apps_empty.top) {
+            const auto r = lay.dialog_auto_apps_empty;
+            painter_.DrawWrappedCaption(l10n::Get(I::DialogAutoAppsEmpty),
+                                        D2D1::Point2F(r.left + 54 * scale_, r.top + 4 * scale_),
+                                        (std::max)(40 * scale_, r.right - 16 * scale_ - r.left - 54 * scale_),
+                                        theme.text_secondary);
+        }
+        for (size_t i = 0; i < vm.settings_dialog_auto_apps.size() && i < 6; ++i) {
+            const auto& app = vm.settings_dialog_auto_apps[i];
+            const auto r = lay.dialog_auto_app_row[i];
+            divider(r);
+            painter_.DrawText(app.name,
+                              D2D1::RectF(r.left + 54 * scale_, r.top + 9 * scale_,
+                                          r.right - 140 * scale_, r.top + 31 * scale_),
+                              compositor_->TextFormat(), theme.text);
+            painter_.DrawWrappedCaption(
+                app.status,
+                D2D1::Point2F(r.left + 54 * scale_, r.top + 31 * scale_),
+                (std::max)(40 * scale_, r.right - 140 * scale_ - r.left - 54 * scale_),
+                theme.text_secondary);
+            if (app.blocked && lay.dialog_auto_app_restore[i].right > lay.dialog_auto_app_restore[i].left)
+                button(lay.dialog_auto_app_restore[i], l10n::Get(I::DialogAutoRestoreApp),
+                       H::SettingsDialogAuto, 100 + static_cast<int>(i));
+        }
+        {
+            const auto r = lay.dialog_auto_report_row;
+            action_label(r, lay.dialog_auto_export, D2D1_RECT_F{}, I::DialogAutoReportTitle,
+                         I::DialogAutoReportDesc, L"\xE898");
+            button(lay.dialog_auto_export, l10n::Get(I::DialogAutoExport),
+                   H::SettingsDialogAuto, 7);
+        }
+        if (lay.dialog_auto_note.bottom > lay.dialog_auto_note.top) {
+            const auto r = lay.dialog_auto_note;
+            divider(D2D1::RectF(r.left, r.top - 1, r.right, r.top - 1));
+            painter_.DrawWrappedCaption(vm.settings_dialog_auto_note,
+                                        D2D1::Point2F(r.left + 54 * scale_, r.top + 6 * scale_),
+                                        (std::max)(40 * scale_, r.right - 16 * scale_ - r.left - 54 * scale_),
+                                        theme.text_secondary);
+        }
         text(l10n::Get(I::SettingsImmediate), lay.footer, true);
         return;
     }

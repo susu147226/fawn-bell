@@ -2,12 +2,20 @@
 
 #include <objbase.h>
 #include <shlwapi.h>
+#include <tlhelp32.h>
 
 #include <iterator>
+#include <mutex>
 #include <string>
+#include <vector>
 
 namespace luling::dialog_auto {
 namespace {
+
+std::wstring& LastErrorStorage() {
+    static std::wstring value;
+    return value;
+}
 
 constexpr wchar_t kConfigKey[] = L"Software\\Luling\\DialogAuto";
 constexpr wchar_t kOpenClsidKey[] =
@@ -120,6 +128,58 @@ bool ValidDllPath(const std::wstring& path, std::wstring& full_path, std::wstrin
     return true;
 }
 
+bool BridgeDllLoadable(const std::wstring& path, std::wstring& error) {
+    const HMODULE module = LoadLibraryExW(
+        path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!module) {
+        error = L"cannot load the takeover DLL";
+        return false;
+    }
+    const bool has_entry = GetProcAddress(module, "DllGetClassObject") != nullptr;
+    FreeLibrary(module);
+    if (!has_entry) {
+        error = L"the takeover DLL has no class factory";
+        return false;
+    }
+    return true;
+}
+
+DWORD FindProcess(const wchar_t* exe_name) {
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    DWORD pid = 0;
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            if (_wcsicmp(entry.szExeFile, exe_name) == 0) {
+                pid = entry.th32ProcessID;
+                break;
+            }
+        } while (Process32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return pid;
+}
+
+bool ProcessHasModule(DWORD pid, const wchar_t* module_name) {
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (snapshot == INVALID_HANDLE_VALUE) return false;
+    MODULEENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    bool found = false;
+    if (Module32FirstW(snapshot, &entry)) {
+        do {
+            if (_wcsicmp(entry.szModule, module_name) == 0) {
+                found = true;
+                break;
+            }
+        } while (Module32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return found;
+}
+
 // A user CLSID override that survives a failed delete must still activate the
 // native dialog. Writing comdlg32 first means the worst case is "no takeover",
 // never "file dialogs no longer open".
@@ -213,6 +273,100 @@ bool EnableClsid(const wchar_t* key_path, const std::wstring& dll_path,
 
 } // namespace
 
+namespace {
+
+bool PulseInstalled() {
+    const auto exists = [](const std::wstring& path) {
+        return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    };
+    const wchar_t* names[] = {L"ProgramFiles", L"ProgramFiles(x86)", L"LOCALAPPDATA"};
+    const wchar_t* tails[] = {L"\\Pulse\\pulse.exe", L"\\Pulse\\pulse.exe",
+                              L"\\Programs\\Pulse\\pulse.exe"};
+    for (int i = 0; i < 3; ++i) {
+        wchar_t root[32768]{};
+        const DWORD length = GetEnvironmentVariableW(names[i], root,
+                                                     static_cast<DWORD>(std::size(root)));
+        if (!length || length >= std::size(root)) continue;
+        if (exists(std::wstring(root, length) + tails[i])) return true;
+    }
+    return false;
+}
+
+bool JsonAttributeTrue(const std::string& json, const char* name) {
+    const std::string key = std::string("\"") + name + "\"";
+    size_t pos = json.find(key);
+    if (pos == std::string::npos) return false;
+    pos = json.find(':', pos + key.size());
+    if (pos == std::string::npos) return false;
+    ++pos;
+    while (pos < json.size() &&
+           (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n' || json[pos] == '\r'))
+        ++pos;
+    return pos < json.size() && json[pos] == 't';
+}
+
+// The module check can fail when the calling process has a restricted token.
+// Pulse's own setting then still tells us its injected quick bar is on.
+bool PulseDialogFeatureConfigured() {
+    if (!PulseInstalled()) return false;
+    wchar_t local[32768]{};
+    const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local,
+                                                 static_cast<DWORD>(std::size(local)));
+    if (!length || length >= std::size(local)) return false;
+    const std::wstring path = std::wstring(local, length) + L"\\Pulse\\app.json";
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    std::string text;
+    char buffer[8192]{};
+    DWORD read = 0;
+    while (ReadFile(file, buffer, sizeof(buffer), &read, nullptr) && read && text.size() < (1u << 20))
+        text.append(buffer, read);
+    CloseHandle(file);
+    return JsonAttributeTrue(text, "dialog_jump_bar") ||
+           JsonAttributeTrue(text, "dialog_takeover") ||
+           JsonAttributeTrue(text, "dialog_auto");
+}
+
+} // namespace
+
+ForeignBridgeInfo DetectForeignBridge() {
+    // Inspect() runs from the settings view every frame; a module snapshot of
+    // Explorer is not cheap, so keep the answer for a moment.
+    static std::mutex mutex;
+    static ForeignBridgeInfo cached;
+    static ULONGLONG cached_at = 0;
+    std::lock_guard<std::mutex> guard(mutex);
+    const ULONGLONG now = GetTickCount64();
+    if (cached_at && now - cached_at < 2000) return cached;
+
+    ForeignBridgeInfo info;
+    const DWORD pulse_pid = FindProcess(L"pulse.exe");
+    const DWORD broker_pid = FindProcess(L"PulseDialogBroker.exe");
+    const bool installed = PulseInstalled();
+    const bool configured = PulseDialogFeatureConfigured();
+    info.detail = L"pulse=" + std::to_wstring(pulse_pid) +
+                  L" broker=" + std::to_wstring(broker_pid) +
+                  L" installed=" + (installed ? L"1" : L"0") +
+                  L" configured=" + (configured ? L"1" : L"0");
+    const DWORD explorer = FindProcess(L"explorer.exe");
+    if (explorer && (ProcessHasModule(explorer, L"PulseDialogStub64.dll") ||
+                     ProcessHasModule(explorer, L"PulseDialogStub32.dll"))) {
+        info.active = true;
+        info.product = L"Pulse";
+        info.stale = !installed;
+    }
+    if (!info.active && configured) {
+        info.active = true;
+        info.product = L"Pulse";
+    }
+    cached = info;
+    cached_at = now;
+    return info;
+}
+
+const std::wstring& LastError() { return LastErrorStorage(); }
+
 State Inspect() {
     State state;
     Key config;
@@ -222,6 +376,14 @@ State Inspect() {
     ReadDword(config.handle, kEnabledValue, enabled);
     ReadString(config.handle, kDllPathValue, state.dll_path);
     if (!enabled) return state;
+
+    // Another product's in-process hook and our CLSID takeover must not run
+    // side by side: both sides refuse dialogs and the user gets nothing.
+    if (const auto foreign = DetectForeignBridge(); foreign.active) {
+        state.status = Status::ForeignBridge;
+        state.detail = foreign.product;
+        return state;
+    }
 
     for (const wchar_t* key_path : kClsidKeys) {
         Key clsid;
@@ -266,13 +428,29 @@ State Inspect() {
 }
 
 bool Enable(const std::wstring& dll_path, std::wstring& error) {
+    LastErrorStorage().clear();
     std::wstring full;
-    if (!ValidDllPath(dll_path, full, error)) return false;
+    if (!ValidDllPath(dll_path, full, error)) {
+        LastErrorStorage() = error;
+        return false;
+    }
+    // A DLL that cannot be loaded would break every dialog in every process
+    // that activates the class. Refuse before writing anything.
+    if (!BridgeDllLoadable(full, error)) {
+        LastErrorStorage() = error;
+        return false;
+    }
+    if (const auto foreign = DetectForeignBridge(); foreign.active) {
+        error = L"another product's dialog bridge is active: " + foreign.product;
+        LastErrorStorage() = error;
+        return false;
+    }
 
     Key config;
     const LONG config_result = CreateKey(HKEY_CURRENT_USER, kConfigKey, KEY_READ | KEY_WRITE, config);
     if (config_result != ERROR_SUCCESS) {
         error = L"cannot open configuration " + std::to_wstring(config_result);
+        LastErrorStorage() = error;
         return false;
     }
     DWORD stage = 0;
@@ -284,6 +462,7 @@ bool Enable(const std::wstring& dll_path, std::wstring& error) {
         std::wstring owner;
         if (!ReadString(probe.handle, kOwnerValue, owner) || owner != kOwner) {
             error = L"another product owns the open or save dialog registration";
+            LastErrorStorage() = error;
             return false;
         }
     }
@@ -300,6 +479,7 @@ bool Enable(const std::wstring& dll_path, std::wstring& error) {
         !WriteString(config.handle, kDllPathValue, full) ||
         !WriteDword(config.handle, kStageValue, 1)) {
         error = L"cannot write journal";
+        LastErrorStorage() = error;
         return false;
     }
     RegFlushKey(config.handle);
@@ -317,11 +497,13 @@ bool Enable(const std::wstring& dll_path, std::wstring& error) {
         }
         WriteDword(config.handle, kStageValue, 0);
         error = L"registration failed";
+        LastErrorStorage() = error;
         return false;
     }
     if (!WriteDword(config.handle, kEnabledValue, 1) ||
         !WriteDword(config.handle, kStageValue, 0)) {
         error = L"cannot commit configuration";
+        LastErrorStorage() = error;
         return false;
     }
     RegFlushKey(config.handle);
@@ -329,6 +511,7 @@ bool Enable(const std::wstring& dll_path, std::wstring& error) {
 }
 
 bool Disable(std::wstring& error) {
+    LastErrorStorage().clear();
     Key config;
     if (OpenKey(HKEY_CURRENT_USER, kConfigKey, KEY_ALL_ACCESS, config))
         WriteDword(config.handle, kEnabledValue, 0);
@@ -344,6 +527,7 @@ bool Disable(std::wstring& error) {
         WriteDword(config.handle, kStageValue, 0);
         RegFlushKey(config.handle);
     }
+    if (!ok) LastErrorStorage() = error;
     return ok;
 }
 

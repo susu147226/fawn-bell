@@ -15,9 +15,10 @@ constexpr wchar_t kDllName[] = L"LulingDialogAuto64.dll";
 enum class Status {
     Disabled,
     Enabled,
-    Conflict,     // a foreign CLSID registration already exists
-    MissingDll,   // configuration names a DLL that is gone
-    PathMismatch, // registration points at another DLL
+    Conflict,      // a foreign CLSID registration already exists
+    ForeignBridge, // another product injects its own dialog bridge
+    MissingDll,    // configuration names a DLL that is gone
+    PathMismatch,  // registration points at another DLL
     Error,
 };
 
@@ -27,7 +28,23 @@ struct State {
     std::wstring detail;
 };
 
+struct ForeignBridgeInfo {
+    bool active = false;
+    bool stale = false; // Pulse is uninstalled but its injected modules are still loaded
+    std::wstring product;
+    std::wstring detail;
+};
+
 State Inspect();
+
+// Looks for another product's in-process dialog hook (Pulse injects a stub
+// into Explorer). Taking over next to it makes both products decline dialogs,
+// so enabling is refused while this is active.
+ForeignBridgeInfo DetectForeignBridge();
+
+// The reason the last Enable/Disable failed, for the settings page when the
+// failure happened during startup rather than from a button press.
+const std::wstring& LastError();
 
 // Enables the takeover for the current user. `dll_path` must be an absolute
 // path to LulingDialogAuto64.dll on a fixed drive.

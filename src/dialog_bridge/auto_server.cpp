@@ -71,6 +71,9 @@ public:
             return E_FAIL;
         }
         if (FAILED(created) || outer || !*output) return created;
+        // Apps may activate the class through IFileDialog or IUnknown rather
+        // than the open/save-specific interface; all of them must get the
+        // proxy, otherwise the takeover silently disappears for that app.
         if (iid != IID_IUnknown && iid != IID_IModalWindow && iid != IID_IFileDialog &&
             !(save_ ? iid == IID_IFileSaveDialog : iid == IID_IFileOpenDialog))
             return created;

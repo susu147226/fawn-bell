@@ -723,6 +723,12 @@ struct TabManageRow {
     bool pinned = false;
 };
 
+struct SettingsDialogAppRow {
+    std::wstring name;
+    std::wstring status;
+    bool blocked = false;
+};
+
 struct WindowViewModel {
     std::wstring window_title;
     // Multi-window identity: with two or more windows the title bar shows this
@@ -1028,6 +1034,10 @@ struct WindowViewModel {
     std::wstring settings_dialog_auto_summary;
     bool settings_dialog_auto_can_retry = false;
     bool settings_dialog_auto_can_restore = false;
+    bool settings_dialog_auto_compat = true;
+    bool settings_dialog_auto_recording = false;
+    std::wstring settings_dialog_auto_note;
+    std::vector<SettingsDialogAppRow> settings_dialog_auto_apps;
     bool settings_shell_tags = false;
     int settings_blank_click_action = 0;   // app/blank_pane_click.h
     int settings_collision_policy = 0;     // 0 keep both, 1 replace

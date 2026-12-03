@@ -490,6 +490,79 @@ inline float LayoutSettingsStartupIntegration(SettingsLayout& l, const WindowVie
         l.dialog_auto_hint = row(
             (4 * scale + caption_height(dialog_hint, item_text_right - (left + 78 * scale)) + 14 * scale) / scale);
     }
+    l.dialog_auto_compat_row = row(64);
+    auto action_row = [&](l10n::StringId desc, const std::wstring* button_labels,
+                          D2D1_RECT_F* buttons, int count, D2D1_RECT_F& out_row) {
+        float widths[2]{};
+        float buttons_w = 0.0f;
+        for (int i = 0; i < count; ++i) {
+            widths[i] = painter ? painter->MeasureButtonWidth(button_labels[i]) : 104 * scale;
+            buttons_w += widths[i] + (i ? 8 * scale : 0.0f);
+        }
+        const float pad = 16 * scale;
+        const float text_left = left + 54 * scale;
+        const float full_text_w = right - pad - text_left;
+        const bool stack = full_text_w - buttons_w < 240 * scale;
+        const float text_w = stack ? full_text_w : full_text_w - buttons_w - 16 * scale;
+        const float desc_h = caption_height(l10n::Get(desc), text_w);
+        const float row_h = stack
+            ? 35 * scale + desc_h + 10 * scale + 32 * scale + 12 * scale
+            : (std::max)(64 * scale, 35 * scale + desc_h + 14 * scale);
+        out_row = row(row_h / scale);
+        float x = stack ? text_left : out_row.right - pad - buttons_w;
+        const float by = stack ? out_row.top + 35 * scale + desc_h + 10 * scale
+                               : out_row.top + (out_row.bottom - out_row.top - 32 * scale) * 0.5f;
+        for (int i = 0; i < count; ++i) {
+            buttons[i] = D2D1::RectF(x, by, (std::min)(x + widths[i], right - pad),
+                                     by + 32 * scale);
+            x += widths[i] + 8 * scale;
+        }
+    };
+    {
+        const std::wstring label = l10n::Get(
+            vm.settings_dialog_auto_recording ? l10n::StringId::DialogAutoRecordStop
+                                              : l10n::StringId::DialogAutoRecordStart);
+        action_row(l10n::StringId::DialogAutoRecordDesc,
+                   &label, &l.dialog_auto_record_button, 1, l.dialog_auto_record_row);
+    }
+    {
+        const std::wstring labels[2] = {l10n::Get(l10n::StringId::DialogAutoTestOpen),
+                                        l10n::Get(l10n::StringId::DialogAutoTestSave)};
+        D2D1_RECT_F buttons[2]{};
+        action_row(l10n::StringId::DialogAutoTestDesc,
+                   labels, buttons, 2, l.dialog_auto_test_row);
+        l.dialog_auto_test_open = buttons[0];
+        l.dialog_auto_test_save = buttons[1];
+    }
+    {
+        const std::wstring label = l10n::Get(l10n::StringId::DialogAutoRefresh);
+        action_row(l10n::StringId::DialogAutoAppsDesc,
+                   &label, &l.dialog_auto_refresh, 1, l.dialog_auto_apps_head);
+    }
+    if (vm.settings_dialog_auto_apps.empty()) {
+        l.dialog_auto_apps_empty = row(46);
+    } else {
+        for (size_t i = 0; i < vm.settings_dialog_auto_apps.size(); ++i) {
+            l.dialog_auto_app_row[i] = row(54);
+            if (vm.settings_dialog_auto_apps[i].blocked) {
+                l.dialog_auto_app_restore[i] =
+                    D2D1::RectF(right - 16 * scale - 116 * scale,
+                                l.dialog_auto_app_row[i].top + 11 * scale,
+                                right - 16 * scale,
+                                l.dialog_auto_app_row[i].top + 43 * scale);
+            }
+        }
+    }
+    {
+        const std::wstring label = l10n::Get(l10n::StringId::DialogAutoExport);
+        action_row(l10n::StringId::DialogAutoReportDesc,
+                   &label, &l.dialog_auto_export, 1, l.dialog_auto_report_row);
+    }
+    if (!vm.settings_dialog_auto_note.empty()) {
+        l.dialog_auto_note = row(
+            (8 * scale + caption_height(vm.settings_dialog_auto_note, right - left - 32 * scale) + 14 * scale) /
+            scale);
+    }
     l.dialog_auto_card = D2D1::RectF(left, dialog_top, right, y);
 
     y += 12 * scale; l.footer = row(28); y += 16 * scale;

@@ -937,6 +937,7 @@ add_executable(luling_app_controllers_test
     src/app/settings_controller.cpp
     src/app/dialog_auto_apply.cpp
     src/app/dialog_auto_mode.cpp
+    src/app/dialog_auto_usage.cpp
     src/dialog_bridge/registration.cpp
     src/app/pack_installer.cpp
     src/app/update_installer.cpp

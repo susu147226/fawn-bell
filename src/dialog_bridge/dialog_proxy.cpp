@@ -1,6 +1,7 @@
 #include "dialog_log.h"
 #include "dialog_proxy.h"
 
+#include "../common/dialog_auto_policy.h"
 #include "../ipc/picker_client.h"
 #include "../ipc/picker_protocol.h"
 #include "registration.h"
@@ -148,7 +149,7 @@ public:
         if (!output) return E_POINTER;
         *output = nullptr;
         if (iid == IID_IUnknown || iid == IID_IModalWindow || iid == IID_IFileDialog ||
-            iid == IID_IFileOpenDialog) {
+            iid == IID_IFileOpenDialog || iid == kMarkerIid) {
             *output = static_cast<IFileOpenDialog*>(this);
             AddRef();
             return S_OK;
@@ -164,16 +165,28 @@ public:
 
     HRESULT STDMETHODCALLTYPE Show(HWND owner) noexcept override {
         if (!native_) return E_UNEXPECTED;
+        const unsigned long long started = GetTickCount64();
+        const std::wstring exe = dialog_auto::CurrentProcessExeName();
+        const auto policy = dialog_auto::LoadPolicy();
         const auto request_id = MakeRequestId();
         const std::wstring request_hex = RequestHex(request_id);
-        if (native_only_ || !dialog_auto::IsEnabledForPath(ModulePath())) {
-            LogDialogShow(L"native", L"disabled", 0, request_hex.c_str());
+        const bool enabled = dialog_auto::IsEnabledForPath(ModulePath());
+        const bool blocked = dialog_auto::IsBlocked(policy, exe);
+        const wchar_t* verbose = policy.Verbose()
+            ? (hard_native_ ? L"hard-native" : soft_native_ ? L"soft-native" : L"picker")
+            : nullptr;
+        if (!enabled || hard_native_ || blocked || (soft_native_ && !policy.compat)) {
+            const wchar_t* reason = !enabled ? L"disabled" : blocked ? L"blocked"
+                                   : hard_native_ ? L"contract" : L"compat";
+            LogDialogShow(L"native", reason, 0, request_hex.c_str(), exe.c_str(),
+                          GetTickCount64() - started, verbose);
             return native_->Show(owner);
         }
 
         const auto request = BuildRequest();
         if (!request) {
-            LogDialogShow(L"native", L"contract", 0, request_hex.c_str());
+            LogDialogShow(L"native", L"contract", 0, request_hex.c_str(), exe.c_str(),
+                          GetTickCount64() - started);
             return native_->Show(owner);
         }
         const int operation = static_cast<int>(request->operation);
@@ -223,16 +236,25 @@ public:
         if (quit) return HRESULT_FROM_WIN32(ERROR_CANCELLED);
 
         const auto* response = std::get_if<ipc::picker::Response>(&outcome.response.body);
+        const wchar_t* failure = L"failed";
+        if (response && response->status == ipc::picker::Status::Unsupported)
+            failure = L"unsupported";
+        else if (response && response->error_source == ipc::picker::ErrorSource::Win32 &&
+                 response->error_code == ERROR_TIMEOUT)
+            failure = L"timeout";
         if (!response) {
-            LogDialogShow(L"native", L"failed", operation, request_hex.c_str());
+            LogDialogShow(L"native", failure, operation, request_hex.c_str(), exe.c_str(),
+                          GetTickCount64() - started);
             return native_->Show(owner);
         }
         if (response->status == ipc::picker::Status::Cancelled) {
-            LogDialogShow(L"picker", L"cancelled", operation, request_hex.c_str());
+            LogDialogShow(L"picker", L"cancelled", operation, request_hex.c_str(), exe.c_str(),
+                          GetTickCount64() - started);
             return HRESULT_FROM_WIN32(ERROR_CANCELLED);
         }
         if (response->status != ipc::picker::Status::Accepted) {
-            LogDialogShow(L"native", L"unsupported", operation, request_hex.c_str());
+            LogDialogShow(L"native", failure, operation, request_hex.c_str(), exe.c_str(),
+                          GetTickCount64() - started);
             return native_->Show(owner);
         }
 
@@ -244,22 +266,28 @@ public:
             paths.push_back(std::move(wide));
         }
         if (paths.empty()) {
-            LogDialogShow(L"native", L"failed", operation, request_hex.c_str());
+            LogDialogShow(L"native", L"failed", operation, request_hex.c_str(), exe.c_str(),
+                          GetTickCount64() - started);
             return native_->Show(owner);
         }
         ComPtr<IShellItem> item;
         if (FAILED(ItemFromPath(paths.front(), &item)) || !item) {
-            LogDialogShow(L"native", L"materialize", operation, request_hex.c_str());
+            LogDialogShow(L"native", L"materialize", operation, request_hex.c_str(), exe.c_str(),
+                          GetTickCount64() - started);
             return native_->Show(owner);
         }
         ComPtr<IShellItemArray> items;
         if (FAILED(ArrayFromPaths(paths, &items)) || !items) {
-            LogDialogShow(L"native", L"materialize", operation, request_hex.c_str());
+            LogDialogShow(L"native", L"materialize", operation, request_hex.c_str(), exe.c_str(),
+                          GetTickCount64() - started);
             return native_->Show(owner);
         }
+        paths_ = std::move(paths);
         item_ = std::move(item);
         items_ = std::move(items);
-        LogDialogShow(L"picker", L"accepted", operation, request_hex.c_str());
+        filter_index_ = response->filter_index + 1;
+        LogDialogShow(L"picker", L"accepted", operation, request_hex.c_str(), exe.c_str(),
+                      GetTickCount64() - started);
         return S_OK;
     }
 
@@ -288,7 +316,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE Advise(IFileDialogEvents* events, DWORD* cookie) noexcept override {
         // Events cannot cross the picker pipe; keep the native dialog.
-        native_only_ = true;
+        hard_native_ = true;
         return native_->Advise(events, cookie);
     }
     HRESULT STDMETHODCALLTYPE Unadvise(DWORD cookie) noexcept override {
@@ -296,7 +324,9 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetOptions(FILEOPENDIALOGOPTIONS options) noexcept override {
         options_ = options;
-        if (options & ~kSupportedOptions) native_only_ = true;
+        // Extra flags are ignored while compat mode is on; without it the
+        // native dialog keeps the caller's exact semantics.
+        if (options & ~kSupportedOptions) soft_native_ = true;
         return native_->SetOptions(options);
     }
     HRESULT STDMETHODCALLTYPE GetOptions(FILEOPENDIALOGOPTIONS* options) noexcept override {
@@ -311,9 +341,21 @@ public:
         return native_->SetFolder(folder);
     }
     HRESULT STDMETHODCALLTYPE GetFolder(IShellItem** folder) noexcept override {
+        if (item_ && folder) {
+            const std::wstring path = DisplayPath(item_.Get());
+            const size_t slash = path.find_last_of(L"\\/");
+            if (slash != std::wstring::npos) {
+                const std::wstring parent = path.substr(0, slash);
+                if (SUCCEEDED(ItemFromPath(parent, folder)) && *folder) return S_OK;
+            }
+        }
         return native_->GetFolder(folder);
     }
     HRESULT STDMETHODCALLTYPE GetCurrentSelection(IShellItem** item) noexcept override {
+        if (item_) {
+            if (!item) return E_POINTER;
+            return item_.CopyTo(item);
+        }
         return native_->GetCurrentSelection(item);
     }
     HRESULT STDMETHODCALLTYPE SetFileName(LPCWSTR name) noexcept override {
@@ -321,6 +363,11 @@ public:
         return native_->SetFileName(name);
     }
     HRESULT STDMETHODCALLTYPE GetFileName(LPWSTR* name) noexcept override {
+        if (item_ && name) {
+            const std::wstring path = DisplayPath(item_.Get());
+            const wchar_t* leaf = PathFindFileNameW(path.c_str());
+            return SHStrDupW(leaf ? leaf : L"", name);
+        }
         return native_->GetFileName(name);
     }
     HRESULT STDMETHODCALLTYPE SetTitle(LPCWSTR title) noexcept override {
@@ -328,11 +375,11 @@ public:
         return native_->SetTitle(title);
     }
     HRESULT STDMETHODCALLTYPE SetOkButtonLabel(LPCWSTR label) noexcept override {
-        native_only_ = true;
+        soft_native_ = true;
         return native_->SetOkButtonLabel(label);
     }
     HRESULT STDMETHODCALLTYPE SetFileNameLabel(LPCWSTR label) noexcept override {
-        native_only_ = true;
+        soft_native_ = true;
         return native_->SetFileNameLabel(label);
     }
     HRESULT STDMETHODCALLTYPE GetResult(IShellItem** item) noexcept override {
@@ -343,7 +390,7 @@ public:
         return native_->GetResult(item);
     }
     HRESULT STDMETHODCALLTYPE AddPlace(IShellItem* place, FDAP disposition) noexcept override {
-        native_only_ = true;
+        soft_native_ = true;
         return native_->AddPlace(place, disposition);
     }
     HRESULT STDMETHODCALLTYPE SetDefaultExtension(LPCWSTR extension) noexcept override {
@@ -354,15 +401,15 @@ public:
         return native_->Close(result);
     }
     HRESULT STDMETHODCALLTYPE SetClientGuid(REFGUID guid) noexcept override {
-        native_only_ = true;
+        soft_native_ = true;
         return native_->SetClientGuid(guid);
     }
     HRESULT STDMETHODCALLTYPE ClearClientData() noexcept override {
-        native_only_ = true;
+        soft_native_ = true;
         return native_->ClearClientData();
     }
     HRESULT STDMETHODCALLTYPE SetFilter(IShellItemFilter* filter) noexcept override {
-        native_only_ = true;
+        hard_native_ = true;
         return native_->SetFilter(filter);
     }
     HRESULT STDMETHODCALLTYPE GetResults(IShellItemArray** items) noexcept override {
@@ -414,7 +461,8 @@ private:
 
     std::atomic<ULONG> references_{1};
     ComPtr<IFileOpenDialog> native_;
-    bool native_only_ = false;
+    bool hard_native_ = false;
+    bool soft_native_ = false;
     FILEOPENDIALOGOPTIONS options_ = 0;
     UINT filter_index_ = 0;
     std::vector<std::wstring> filter_labels_;
@@ -423,6 +471,7 @@ private:
     std::wstring filename_;
     std::wstring title_;
     std::wstring default_extension_;
+    std::vector<std::wstring> paths_;
     ComPtr<IShellItem> item_;
     ComPtr<IShellItemArray> items_;
 };
@@ -442,7 +491,7 @@ public:
         if (!output) return E_POINTER;
         *output = nullptr;
         if (iid == IID_IUnknown || iid == IID_IModalWindow || iid == IID_IFileDialog ||
-            iid == IID_IFileSaveDialog) {
+            iid == IID_IFileSaveDialog || iid == kMarkerIid) {
             *output = static_cast<IFileSaveDialog*>(this);
             AddRef();
             return S_OK;
@@ -458,10 +507,21 @@ public:
 
     HRESULT STDMETHODCALLTYPE Show(HWND owner) noexcept override {
         if (!native_) return E_UNEXPECTED;
+        const unsigned long long started = GetTickCount64();
+        const std::wstring exe = dialog_auto::CurrentProcessExeName();
+        const auto policy = dialog_auto::LoadPolicy();
         const auto request_id = MakeRequestId();
         const std::wstring request_hex = RequestHex(request_id);
-        if (native_only_ || !dialog_auto::IsEnabledForPath(ModulePath())) {
-            LogDialogShow(L"native", L"disabled", 0, request_hex.c_str());
+        const bool enabled = dialog_auto::IsEnabledForPath(ModulePath());
+        const bool blocked = dialog_auto::IsBlocked(policy, exe);
+        const wchar_t* verbose = policy.Verbose()
+            ? (hard_native_ ? L"hard-native" : soft_native_ ? L"soft-native" : L"picker")
+            : nullptr;
+        if (!enabled || hard_native_ || blocked || (soft_native_ && !policy.compat)) {
+            const wchar_t* reason = !enabled ? L"disabled" : blocked ? L"blocked"
+                                   : hard_native_ ? L"contract" : L"compat";
+            LogDialogShow(L"native", reason, 0, request_hex.c_str(), exe.c_str(),
+                          GetTickCount64() - started, verbose);
             return native_->Show(owner);
         }
 
@@ -513,16 +573,25 @@ public:
         if (quit) return HRESULT_FROM_WIN32(ERROR_CANCELLED);
 
         const auto* response = std::get_if<ipc::picker::Response>(&outcome.response.body);
+        const wchar_t* failure = L"failed";
+        if (response && response->status == ipc::picker::Status::Unsupported)
+            failure = L"unsupported";
+        else if (response && response->error_source == ipc::picker::ErrorSource::Win32 &&
+                 response->error_code == ERROR_TIMEOUT)
+            failure = L"timeout";
         if (!response) {
-            LogDialogShow(L"native", L"failed", operation, request_hex.c_str());
+            LogDialogShow(L"native", failure, operation, request_hex.c_str(), exe.c_str(),
+                          GetTickCount64() - started);
             return native_->Show(owner);
         }
         if (response->status == ipc::picker::Status::Cancelled) {
-            LogDialogShow(L"picker", L"cancelled", operation, request_hex.c_str());
+            LogDialogShow(L"picker", L"cancelled", operation, request_hex.c_str(), exe.c_str(),
+                          GetTickCount64() - started);
             return HRESULT_FROM_WIN32(ERROR_CANCELLED);
         }
         if (response->status != ipc::picker::Status::Accepted || response->paths.empty()) {
-            LogDialogShow(L"native", L"unsupported", operation, request_hex.c_str());
+            LogDialogShow(L"native", failure, operation, request_hex.c_str(), exe.c_str(),
+                          GetTickCount64() - started);
             return native_->Show(owner);
         }
 
@@ -532,12 +601,14 @@ public:
             path.push_back(static_cast<wchar_t>(c));
         ComPtr<IShellItem> item;
         if (FAILED(SaveItemFromPath(path, &item)) || !item) {
-            LogDialogShow(L"native", L"materialize", operation, request_hex.c_str());
+            LogDialogShow(L"native", L"materialize", operation, request_hex.c_str(), exe.c_str(),
+                          GetTickCount64() - started);
             return native_->Show(owner);
         }
         item_ = std::move(item);
         filter_index_ = response->filter_index + 1;
-        LogDialogShow(L"picker", L"accepted", operation, request_hex.c_str());
+        LogDialogShow(L"picker", L"accepted", operation, request_hex.c_str(), exe.c_str(),
+                      GetTickCount64() - started);
         return S_OK;
     }
 
@@ -565,7 +636,7 @@ public:
         return native_->GetFileTypeIndex(index);
     }
     HRESULT STDMETHODCALLTYPE Advise(IFileDialogEvents* events, DWORD* cookie) noexcept override {
-        native_only_ = true;
+        hard_native_ = true;
         return native_->Advise(events, cookie);
     }
     HRESULT STDMETHODCALLTYPE Unadvise(DWORD cookie) noexcept override {
@@ -573,7 +644,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetOptions(FILEOPENDIALOGOPTIONS options) noexcept override {
         options_ = options;
-        if (options & ~kSaveSupportedOptions) native_only_ = true;
+        if (options & ~kSaveSupportedOptions) soft_native_ = true;
         return native_->SetOptions(options);
     }
     HRESULT STDMETHODCALLTYPE GetOptions(FILEOPENDIALOGOPTIONS* options) noexcept override {
@@ -622,11 +693,11 @@ public:
         return native_->SetTitle(title);
     }
     HRESULT STDMETHODCALLTYPE SetOkButtonLabel(LPCWSTR label) noexcept override {
-        native_only_ = true;
+        soft_native_ = true;
         return native_->SetOkButtonLabel(label);
     }
     HRESULT STDMETHODCALLTYPE SetFileNameLabel(LPCWSTR label) noexcept override {
-        native_only_ = true;
+        soft_native_ = true;
         return native_->SetFileNameLabel(label);
     }
     HRESULT STDMETHODCALLTYPE GetResult(IShellItem** item) noexcept override {
@@ -637,7 +708,7 @@ public:
         return native_->GetResult(item);
     }
     HRESULT STDMETHODCALLTYPE AddPlace(IShellItem* place, FDAP disposition) noexcept override {
-        native_only_ = true;
+        soft_native_ = true;
         return native_->AddPlace(place, disposition);
     }
     HRESULT STDMETHODCALLTYPE SetDefaultExtension(LPCWSTR extension) noexcept override {
@@ -648,15 +719,15 @@ public:
         return native_->Close(result);
     }
     HRESULT STDMETHODCALLTYPE SetClientGuid(REFGUID guid) noexcept override {
-        native_only_ = true;
+        soft_native_ = true;
         return native_->SetClientGuid(guid);
     }
     HRESULT STDMETHODCALLTYPE ClearClientData() noexcept override {
-        native_only_ = true;
+        soft_native_ = true;
         return native_->ClearClientData();
     }
     HRESULT STDMETHODCALLTYPE SetFilter(IShellItemFilter* filter) noexcept override {
-        native_only_ = true;
+        hard_native_ = true;
         return native_->SetFilter(filter);
     }
     HRESULT STDMETHODCALLTYPE SetSaveAsItem(IShellItem* item) noexcept override {
@@ -673,12 +744,12 @@ public:
     HRESULT STDMETHODCALLTYPE SetProperties(IPropertyStore* store) noexcept override {
         // The picker cannot carry arbitrary property stores; keep the native
         // dialog for this call so the result keeps its metadata semantics.
-        native_only_ = true;
+        hard_native_ = true;
         return native_->SetProperties(store);
     }
     HRESULT STDMETHODCALLTYPE SetCollectedProperties(IPropertyDescriptionList* properties,
                                                      BOOL append_default) noexcept override {
-        native_only_ = true;
+        hard_native_ = true;
         return native_->SetCollectedProperties(properties, append_default);
     }
     HRESULT STDMETHODCALLTYPE GetProperties(IPropertyStore** store) noexcept override {
@@ -722,7 +793,8 @@ private:
 
     std::atomic<ULONG> references_{1};
     ComPtr<IFileSaveDialog> native_;
-    bool native_only_ = false;
+    bool hard_native_ = false;
+    bool soft_native_ = false;
     FILEOPENDIALOGOPTIONS options_ = 0;
     UINT filter_index_ = 0;
     std::vector<std::wstring> filter_labels_;

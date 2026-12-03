@@ -36,6 +36,38 @@ bool SelectValue(int index, const int (&values)[Size], int& target) {
     return true;
 }
 
+std::wstring ModuleExePath() {
+    wchar_t path[32768]{};
+    const DWORD size = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
+    return std::wstring(path, size);
+}
+
+std::wstring DialogPolicyError(const std::wstring& error) {
+    if (error == L"cannot write the dialog policy")
+        return l10n::Pick(L"无法保存对话框策略，请检查应用数据目录的写入权限。",
+                          L"Could not save the dialog policy; check write access to the app data directory.");
+    return error;
+}
+
+bool LaunchDialogTest(bool save, std::wstring& error) {
+    const std::wstring exe = ModuleExePath();
+    const size_t slash = exe.find_last_of(L"\\/");
+    const std::wstring directory = slash == std::wstring::npos ? std::wstring() : exe.substr(0, slash);
+    std::wstring command = L"\"" + exe + L"\" --dialog-auto-test ";
+    command += save ? L"save" : L"open";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION info{};
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                        directory.empty() ? nullptr : directory.c_str(), &startup, &info)) {
+        error = l10n::Pick(L"无法启动测试对话框。", L"Could not start the test dialog.");
+        return false;
+    }
+    CloseHandle(info.hThread);
+    CloseHandle(info.hProcess);
+    return true;
+}
+
 } // namespace
 
 SettingsController::~SettingsController() {
@@ -1154,42 +1186,149 @@ void SettingsController::IntegrationAction(int index) {
 
 void SettingsController::DialogAutoAction(int index) {
     if (!prefs_) return;
+    if (index >= 100) {
+        const auto& apps = DialogAutoUsage().apps;
+        const size_t row = static_cast<size_t>(index - 100);
+        if (row < apps.size()) {
+            std::wstring error;
+            if (!RestoreDialogAutoApp(apps[row].exe, error) && !error.empty())
+                dialog_auto_note_ = DialogPolicyError(error);
+            else
+                dialog_auto_note_.clear();
+        }
+        dialog_auto_usage_tick_ = 0;
+        Apply(SettingsEffect::None);
+        return;
+    }
+    if (index == 3) {
+        std::wstring error;
+        if (!SetDialogAutoCompat(!DialogAutoUsage().compat, error) && !error.empty())
+            dialog_auto_note_ = DialogPolicyError(error);
+        else
+            dialog_auto_note_.clear();
+        dialog_auto_usage_tick_ = 0;
+        Apply(SettingsEffect::None);
+        return;
+    }
+    if (index == 4 || index == 5) {
+        std::wstring error;
+        if (!LaunchDialogTest(index == 5, error))
+            dialog_auto_note_ = error;
+        else
+            dialog_auto_note_ = l10n::Get(l10n::StringId::DialogAutoTestHint);
+        Apply(SettingsEffect::None);
+        return;
+    }
+    if (index == 6) {
+        const bool on = !DialogAutoUsage().recording;
+        std::wstring error;
+        if (!SetDialogAutoRecording(on, error) && !error.empty())
+            dialog_auto_note_ = DialogPolicyError(error);
+        else
+            dialog_auto_note_ = on ? l10n::Get(l10n::StringId::DialogAutoNoteRecording) : L"";
+        dialog_auto_usage_tick_ = 0;
+        Apply(SettingsEffect::None);
+        return;
+    }
+    if (index == 7) {
+        std::wstring path;
+        std::wstring error;
+        if (ExportDialogAutoReport(path, error)) {
+            wchar_t note[1024]{};
+            swprintf_s(note, l10n::Get(l10n::StringId::DialogAutoNoteExported).c_str(),
+                       path.c_str());
+            dialog_auto_note_ = note;
+        } else {
+            dialog_auto_note_ = error;
+        }
+        Apply(SettingsEffect::None);
+        return;
+    }
+    if (index == 8) {
+        dialog_auto_usage_tick_ = 0;
+        dialog_auto_note_.clear();
+        Apply(SettingsEffect::None);
+        return;
+    }
+
     if (index == 0) prefs_->dialog_takeover = !prefs_->dialog_takeover;
     else if (index == 2) prefs_->dialog_takeover = false;
     // index 1 is "apply again": keep the saved choice and repair the
     // registration (rebind after a version change, or clean a stale key).
+    dialog_auto_note_.clear();
     dialog_auto_error_.clear();
     std::wstring error;
-    if (!ApplyDialogTakeover(prefs_->dialog_takeover, error) && !error.empty())
-        dialog_auto_error_ = error;
+    if (!ApplyDialogTakeover(prefs_->dialog_takeover, error) && !error.empty()) {
+        const auto foreign = dialog_auto::DetectForeignBridge();
+        dialog_auto_error_ =
+            foreign.active
+                ? l10n::Get(foreign.stale
+                                ? l10n::StringId::DialogAutoConflictStale
+                                : foreign.product == L"Pulse"
+                                      ? l10n::StringId::DialogAutoConflictPulse
+                                      : l10n::StringId::DialogAutoConflictOther)
+                : error;
+    }
     if (!prefs_->Save() && prefs_->dialog_takeover && dialog_auto_error_.empty())
         dialog_auto_error_ = l10n::Pick(L"设置没能保存。", L"The setting could not be saved.");
     Apply(SettingsEffect::None);
 }
 
+const DialogUsageSnapshot& SettingsController::DialogAutoUsage() {
+    const unsigned long long now = GetTickCount64();
+    if (!dialog_auto_usage_tick_ || now - dialog_auto_usage_tick_ > 2000) {
+        dialog_auto_usage_ = LoadDialogUsage();
+        dialog_auto_usage_tick_ = now;
+    }
+    return dialog_auto_usage_;
+}
+
 int SettingsController::DialogAutoState() const noexcept {
     if (!prefs_) return 0;
     const auto state = dialog_auto::Inspect();
-    if (!dialog_auto_error_.empty() || state.status == dialog_auto::Status::Conflict) return 3;
+    if (!dialog_auto_error_.empty() || state.status == dialog_auto::Status::Conflict ||
+        state.status == dialog_auto::Status::ForeignBridge)
+        return 3;
     if (prefs_->dialog_takeover)
         return state.status == dialog_auto::Status::Enabled ? 1 : 2;
     return state.status == dialog_auto::Status::Disabled ? 0 : 2;
 }
 
 std::wstring SettingsController::DialogAutoSummary() const {
+    const auto state = dialog_auto::Inspect();
+    if (state.status == dialog_auto::Status::ForeignBridge) {
+        const auto foreign = dialog_auto::DetectForeignBridge();
+        if (foreign.stale) return l10n::Get(l10n::StringId::DialogAutoConflictStale);
+        return l10n::Get(state.detail == L"Pulse" ? l10n::StringId::DialogAutoConflictPulse
+                                                  : l10n::StringId::DialogAutoConflictOther);
+    }
     if (!dialog_auto_error_.empty()) return dialog_auto_error_;
-    switch (dialog_auto::Inspect().status) {
+    switch (state.status) {
         case dialog_auto::Status::Conflict:
-            return l10n::Pick(L"另一个程序已经接管了打开对话框，鹿铃没有改动它。",
-                              L"Another product already owns the open dialog; Luling left it alone.");
+            return l10n::Get(l10n::StringId::DialogAutoConflictOther);
         case dialog_auto::Status::MissingDll:
             return l10n::Pick(L"接管组件缺失，请重新安装鹿铃。",
                               L"The takeover component is missing; reinstall Luling.");
         case dialog_auto::Status::PathMismatch:
             return l10n::Pick(L"接管指向了另一个版本，可以重新应用。",
                               L"The takeover points at another build; apply it again.");
-        default: return {};
+        default:
+            break;
     }
+    if (prefs_ && prefs_->dialog_takeover) {
+        const auto& last = dialog_auto::LastError();
+        if (!last.empty()) {
+            if (last.find(L"Pulse") != std::wstring::npos) {
+                const auto foreign = dialog_auto::DetectForeignBridge();
+                return l10n::Get(foreign.stale ? l10n::StringId::DialogAutoConflictStale
+                                               : l10n::StringId::DialogAutoConflictPulse);
+            }
+            if (last.find(L"dialog bridge") != std::wstring::npos)
+                return l10n::Get(l10n::StringId::DialogAutoConflictOther);
+            return last;
+        }
+    }
+    return {};
 }
 
 bool SettingsController::DialogAutoCanRetry() const noexcept {

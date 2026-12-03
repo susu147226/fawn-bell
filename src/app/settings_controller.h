@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app_prefs.h"
+#include "dialog_auto_usage.h"
 #include "pack_installer.h"
 #include "context_menu_prefs.h"
 
@@ -289,12 +290,16 @@ public:
     std::wstring IntegrationSummary() const;
     bool IntegrationCanRestore() const noexcept;
     bool IntegrationCanRetry() const noexcept { return !integration_error_.empty() || integration_save_failed_; }
-    // 0 toggles, 1 applies the saved value again, 2 restores the native dialog.
+    // 0 toggles, 1 applies the saved value again, 2 restores the native dialog,
+    // 3 compat mode, 4/5 open/save test dialogs, 6 recording, 7 export report,
+    // 8 refresh usage; 100+row restores takeover for one app.
     void DialogAutoAction(int index);
     int DialogAutoState() const noexcept;
     std::wstring DialogAutoSummary() const;
     bool DialogAutoCanRetry() const noexcept;
     bool DialogAutoCanRestore() const noexcept;
+    const DialogUsageSnapshot& DialogAutoUsage();
+    std::wstring DialogAutoNote() const { return dialog_auto_note_; }
     void BeginGlobalSearchHotkeyCapture() noexcept { global_search_capturing_ = true; }
     void CancelGlobalSearchHotkeyCapture() noexcept { global_search_capturing_ = false; }
     bool CaptureGlobalSearchHotkey(uint32_t key, uint32_t modifiers);
@@ -370,6 +375,9 @@ private:
     std::wstring integration_error_;
     bool integration_save_failed_ = false;
     std::wstring dialog_auto_error_;
+    DialogUsageSnapshot dialog_auto_usage_;
+    unsigned long long dialog_auto_usage_tick_ = 0;
+    std::wstring dialog_auto_note_;
     bool service_installed_ = false;
     AppPrefs* prefs_ = nullptr;
     ContextMenuPrefs* context_ = nullptr;

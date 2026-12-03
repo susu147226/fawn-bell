@@ -54,6 +54,12 @@ int RunPickerHostMode(int argc, wchar_t** argv) {
     } else {
         spec.placement_owner = placement;
         spec.own_owner = false;
+        // Tell the caller the window is about to appear. The caller uses this
+        // as the point after which waiting on the user is expected; a host
+        // that never gets this far is abandoned and the native dialog opens.
+        ipc::picker::SessionEvent ready;
+        ready.kind = ipc::picker::EventKind::Ready;
+        channel.Send(ipc::picker::Message{request.request_id, ready}, {nullptr, 5000});
         ui::FilePickerResult result;
         const bool picked = ui::ShowFilePicker(nullptr, spec,
             ui::ShouldUseDarkMode(ui::ThemeMode::Auto), ui::GetAccentColor(), result);

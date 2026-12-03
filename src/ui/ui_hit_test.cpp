@@ -675,6 +675,31 @@ HitTestResult MainRenderer::HitTest(const WindowViewModel& vm, const D2D1_RECT_F
                 if(vm.settings_dialog_auto_can_restore && ContainsPt(lay.dialog_auto_restore,x,y)) {
                     r.region=HitTestResult::SettingsDialogAuto;r.index=2;return r;
                 }
+                if(ContainsPt(lay.dialog_auto_compat_row,x,y)) {
+                    r.region=HitTestResult::SettingsDialogAuto;r.index=3;return r;
+                }
+                if (ContainsPt(lay.dialog_auto_test_open, x, y)) {
+                    r.region = HitTestResult::SettingsDialogAuto; r.index = 4; return r;
+                }
+                if (ContainsPt(lay.dialog_auto_test_save, x, y)) {
+                    r.region = HitTestResult::SettingsDialogAuto; r.index = 5; return r;
+                }
+                if (ContainsPt(lay.dialog_auto_record_button, x, y)) {
+                    r.region = HitTestResult::SettingsDialogAuto; r.index = 6; return r;
+                }
+                if (ContainsPt(lay.dialog_auto_export, x, y)) {
+                    r.region = HitTestResult::SettingsDialogAuto; r.index = 7; return r;
+                }
+                if (ContainsPt(lay.dialog_auto_refresh, x, y)) {
+                    r.region = HitTestResult::SettingsDialogAuto; r.index = 8; return r;
+                }
+                for (int i = 0; i < 6; ++i) {
+                    if (ContainsPt(lay.dialog_auto_app_restore[i], x, y)) {
+                        r.region = HitTestResult::SettingsDialogAuto;
+                        r.index = 100 + i;
+                        return r;
+                    }
+                }
                 for (int i = 0; i < 2; ++i) {
                     if (ContainsPt(lay.startup_row[i], x, y)) {
                         r.region = HitTestResult::SettingsToggle;

@@ -75,18 +75,36 @@ PickerClientOutcome Exchange(const std::wstring& executable, const std::wstring&
         transport = channel.Send(request, {cancel, 10000});
     }
     Message response;
-    if (transport) transport = channel.Receive(response, {cancel, INFINITE});
-    if (!transport)
+    bool got_response = false;
+    bool ui_shown = false;
+    if (transport) transport = channel.Receive(response, {cancel, 20000});
+    if (transport) {
+        const auto* event = std::get_if<SessionEvent>(&response.body);
+        if (event && event->kind == EventKind::Ready &&
+            response.request_id == request.request_id) {
+            // The host reached its window. From here on waiting is the user's
+            // decision, so only the host disappearing can end the wait.
+            ui_shown = true;
+            response = Message{};
+            transport = channel.Receive(response, {cancel, INFINITE});
+            got_response = static_cast<bool>(transport);
+        } else {
+            got_response = true;
+        }
+    }
+    if (!transport || !got_response)
         return {Terminal(request,
                          transport.error == ERROR_CANCELLED ? Status::Cancelled : Status::Failed,
                          transport.error == ERROR_CANCELLED ? ERROR_SUCCESS : transport.error),
-                request_delivered, false};
+                request_delivered, ui_shown};
     if (!ValidateResponse(request, response))
-        return {Terminal(request, Status::Failed, ERROR_INVALID_DATA), request_delivered, false};
+        return {Terminal(request, Status::Failed, ERROR_INVALID_DATA), request_delivered,
+                ui_shown};
     // No result reaches the caller until the private host is cleaned up.
     WaitForSingleObject(child.process.Get(), 2000);
     const auto* body = std::get_if<Response>(&response.body);
-    const bool shown = body && (body->status == Status::Accepted || body->status == Status::Cancelled);
+    const bool shown = ui_shown ||
+        (body && (body->status == Status::Accepted || body->status == Status::Cancelled));
     return {std::move(response), request_delivered, shown};
 }
 

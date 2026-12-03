@@ -3387,6 +3387,9 @@ bool SkipSingletonFromArgv() {
             wcscmp(__wargv[i], L"--dialog-auto-enable") == 0 ||
             wcscmp(__wargv[i], L"--dialog-auto-disable") == 0 ||
             wcscmp(__wargv[i], L"--dialog-auto-status") == 0 ||
+            wcscmp(__wargv[i], L"--dialog-auto-foreign") == 0 ||
+            wcscmp(__wargv[i], L"--dialog-auto-probe") == 0 ||
+            wcscmp(__wargv[i], L"--dialog-auto-test") == 0 ||
             wcscmp(__wargv[i], L"--material-selftest") == 0 ||
             wcscmp(__wargv[i], L"--seed-shell-verbs") == 0 ||
             wcscmp(__wargv[i], L"--shot") == 0 ||
@@ -3460,8 +3463,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int nCmdShow) {
         }
         if (wcscmp(__wargv[i], L"--dialog-auto-enable") == 0 ||
             wcscmp(__wargv[i], L"--dialog-auto-disable") == 0 ||
-            wcscmp(__wargv[i], L"--dialog-auto-status") == 0) {
+            wcscmp(__wargv[i], L"--dialog-auto-status") == 0 ||
+            wcscmp(__wargv[i], L"--dialog-auto-foreign") == 0) {
             const int rc = app::RunDialogAutoCommand(__argc - i, __wargv + i);
+            OleUninitialize();
+            return rc;
+        }
+        if (wcscmp(__wargv[i], L"--dialog-auto-probe") == 0) {
+            const int rc = app::RunDialogAutoProbe();
+            OleUninitialize();
+            return rc;
+        }
+        if (wcscmp(__wargv[i], L"--dialog-auto-test") == 0) {
+            const int rc = app::RunDialogAutoTest(__argc - i - 1, __wargv + i + 1);
             OleUninitialize();
             return rc;
         }
